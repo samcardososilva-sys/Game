@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Protocolo Cinza</string>
+    <string name="app_subtitle">TURNO CRÍTICO</string>
+    <string name="city_name">Porto Velho do Sul</string>
+    <string name="action_start_operation">INICIAR OPERAÇÃO</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_ready">PRONTO</string>
+    <string name="action_waiting">AGUARDANDO</string>
+    <string name="nav_coop">Modo Co-op IA</string>
+    <string name="nav_pvp">PvP Equipes</string>
+    <string name="nav_pvpve">Modo PvPvE</string>
+    <string name="nav_garage">Garagem</string>
+    <string name="nav_dossier">Dossiê / Campanha</string>
+    <string name="nav_lan">Sala Wi-Fi LAN</string>
+    <string name="nav_settings">Configurações</string>
+    <string name="sensor_gps_active">GPS: ATIVO</string>
+    <string name="sensor_gps_fallback">GPS: MAPA</string>
+    <string name="sensor_mic_ready">MIC: PRONTO</string>
+    <string name="sensor_mic_standby">MIC: STANDBY</string>
+    <string name="sensor_cam_live">CÂMERA: LIVE</string>
+    <string name="sensor_cam_standby">CÂMERA: STANDBY</string>
+</resources>

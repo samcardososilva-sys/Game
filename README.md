@@ -1,11 +1,15 @@
-<div align="center">
+# Protocolo Cinza — Turno Crítico
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Aplicativo Android nativo (Kotlin + Jetpack Compose + Room SQLite) com lobby tático, simulação 2.5D em tempo real de Porto Velho do Sul, descoberta Wi-Fi LAN UDP (`7777`), GPS com *anti-spoofing*, rádio PTT (`AudioRecord`) e CameraX `BODYCAM` sob demanda.
 
-  <h1>Built with AI Studio</h2>
+## Como baixar o APK pelo GitHub Actions
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+1. Sincronize/envie este repositório para o GitHub.
+2. Abra a aba **Actions** no repositório.
+3. Clique no workflow **Build Android Debug APK** (ou execute manualmente em **Run workflow**).
+4. Ao finalizar, baixe o arquivo em **Artifacts → `protocolo-cinza-debug-apk`**.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Estrutura
 
-</div>
+- `app/` — Projeto Android nativo compilável (APK debug/release).
+- `godot_engine/` — Scripts GDScript (`LanHostAuthority.gd`, `VehicleSyncCodec.gd`, `WorldPoolManager.gd`, `TrafficPanicFSM.gd`), shaders mobile (`wet_asphalt_night.gdshader`, `emissive_siren_bar.gdshader`), esquema SQLite (`dossier_schema.sql`) e guia `GODOT_SETUP.md`.
