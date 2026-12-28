@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
@@ -87,9 +90,24 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
+      - name: Copy APK with clean filename and verify size
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ProtocoloCinza.apk
+          ls -lh ProtocoloCinza.apk
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: protocolo-cinza-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ProtocoloCinza.apk
           if-no-files-found: error
+
+      - name: Publish direct APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Protocolo Cinza — APK Debug"
+          body: "Download direto do APK (sem arquivo .zip). Toque em ProtocoloCinza.apk abaixo para baixar e instalar."
+          files: ProtocoloCinza.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
