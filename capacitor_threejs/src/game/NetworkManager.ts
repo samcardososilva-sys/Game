@@ -48,7 +48,7 @@ export class NetworkManager {
   roomCode = 'PV-7777';
   isHost = true;
   radioChannel: RadioChannel = 'ESQUADRA';
-  wsUrl = 'wss://echo.websocket.events';
+  wsUrl = '';
 
   private status: NetworkStatus = 'IDLE';
   private statusMessage = 'Offline — modo local com IA ativa.';
@@ -218,9 +218,128 @@ export class NetworkManager {
     return this.pendingJoinRequests;
   }
 
+  getInviteUrl(): string {
+    try {
+      const base = window.location.origin + window.location.pathname;
+      const modeLabel = this.mode === 'ONLINE' ? 'ONLINE' : 'LAN';
+      return `${base}?room=${encodeURIComponent(this.roomCode)}&mode=${modeLabel}`;
+    } catch {
+      return `?room=${this.roomCode}&mode=${this.mode === 'ONLINE' ? 'ONLINE' : 'LAN'}`;
+    }
+  }
+
   getInviteText(): string {
     const modeLabel = this.mode === 'ONLINE' ? 'ONLINE' : 'LAN';
-    return `Protocolo Cinza: Porto Velho | Modo ${modeLabel} | Sala: ${this.roomCode}`;
+    return `Protocolo Cinza: Porto Velho | Modo ${modeLabel} | Sala: ${this.roomCode} | Link: ${this.getInviteUrl()}`;
+  }
+
+  /** Wait briefly for ICE candidates so a self-contained P2P SDP code can be copied across ANY two devices! */
+  private waitIceGathering(pc: RTCPeerConnection, timeoutMs = 2200): Promise<void> {
+    if (pc.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        window.clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', onState);
+        resolve();
+      };
+      const onState = () => {
+        if (pc.iceGatheringState === 'complete') done();
+      };
+      const timer = window.setTimeout(done, timeoutMs);
+      pc.addEventListener('icegatheringstatechange', onState);
+    });
+  }
+
+  /** Generates a portable P2P Offer Code (works across two separate phones/PCs without any backend server!). */
+  async generateManualOfferCode(roomCode: string, mode: 'LAN' | 'ONLINE'): Promise<{ ok: boolean; code: string; message: string }> {
+    const clean = (roomCode || this.roomCode || 'PV-7777').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24) || 'PV-7777';
+    if (this.mode !== mode || !this.isHost || !this.pc) {
+      if (mode === 'LAN') this.connectLan(clean, true);
+      else this.hostOnlineRoom(clean, `Sala ${clean}`, 'POLICIAL');
+    }
+    if (!this.pc) {
+      return { ok: false, code: '', message: 'WebRTC indisponível neste dispositivo/WebView.' };
+    }
+    try {
+      this.setStatus('CONNECTING', `Gerando Código P2P da sala ${this.roomCode}...`);
+      const offer = await this.pc.createOffer();
+      await this.pc.setLocalDescription(offer);
+      await this.waitIceGathering(this.pc, 2200);
+      const payload = {
+        v: 1,
+        type: 'OFFER' as const,
+        room: this.roomCode,
+        mode: this.mode,
+        sdp: this.pc.localDescription,
+      };
+      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      this.setStatus('CONNECTED', `Código P2P gerado! Envie ao amigo para ele colar em "CONECTAR CÓDIGO P2P".`);
+      return { ok: true, code: encoded, message: 'Código P2P copiado/pronto para enviar ao amigo!' };
+    } catch (err) {
+      const msg = `Erro ao gerar Código P2P: ${err instanceof Error ? err.message : 'indisponível'}`;
+      this.setStatus('ERROR', msg);
+      return { ok: false, code: '', message: msg };
+    }
+  }
+
+  /** Accepts either a Host's OFFER code (returns an ANSWER code to send back) or a Guest's ANSWER code (finishes P2P!). */
+  async acceptManualSignalCode(rawCode: string): Promise<{ ok: boolean; answerCode?: string; message: string }> {
+    const trimmed = (rawCode || '').trim();
+    if (!trimmed) {
+      return { ok: false, message: 'Cole um Código P2P válido primeiro.' };
+    }
+    try {
+      const decoded = JSON.parse(decodeURIComponent(escape(atob(trimmed)))) as {
+        v: number;
+        type: 'OFFER' | 'ANSWER';
+        room: string;
+        mode: 'LAN' | 'ONLINE';
+        sdp: RTCSessionDescriptionInit;
+      };
+      if (!decoded || !decoded.sdp || !decoded.room) {
+        return { ok: false, message: 'Código P2P inválido ou corrompido.' };
+      }
+
+      if (decoded.type === 'OFFER') {
+        this.disconnect(true);
+        this.mode = decoded.mode === 'ONLINE' ? 'ONLINE' : 'LAN';
+        this.roomCode = decoded.room;
+        this.isHost = false;
+        this.waitingForApproval = false;
+        this.setupBroadcastChannel(decoded.room);
+        const rtcOk = this.setupPeerConnection(false);
+        if (!rtcOk || !this.pc) {
+          return { ok: false, message: 'WebRTC indisponível neste dispositivo.' };
+        }
+        await this.pc.setRemoteDescription(decoded.sdp);
+        const answer = await this.pc.createAnswer();
+        await this.pc.setLocalDescription(answer);
+        await this.waitIceGathering(this.pc, 2200);
+        const ansPayload = {
+          v: 1,
+          type: 'ANSWER' as const,
+          room: this.roomCode,
+          mode: this.mode,
+          sdp: this.pc.localDescription,
+        };
+        const answerCode = btoa(unescape(encodeURIComponent(JSON.stringify(ansPayload))));
+        this.setStatus('CONNECTING', `Resposta P2P gerada para sala ${this.roomCode}. Envie este código de volta ao Host!`);
+        return { ok: true, answerCode, message: 'Resposta P2P gerada! Envie de volta ao Host para conectar.' };
+      }
+
+      if (decoded.type === 'ANSWER') {
+        if (!this.pc) {
+          return { ok: false, message: 'Crie a sala e gere o Código P2P do Host primeiro.' };
+        }
+        await this.pc.setRemoteDescription(decoded.sdp);
+        this.setStatus('CONNECTED', `Código de resposta aceito! Finalizando conexão P2P na sala ${this.roomCode}...`);
+        return { ok: true, message: 'Conectando diretamente via WebRTC P2P!' };
+      }
+
+      return { ok: false, message: 'Tipo de código P2P desconhecido.' };
+    } catch {
+      return { ok: false, message: 'Não foi possível ler o código P2P. Verifique se copiou inteiro.' };
+    }
   }
 
   connectLan(roomCode: string, asHost: boolean): { ok: boolean; roomCode: string; message: string } {
@@ -249,7 +368,7 @@ export class NetworkManager {
       if (bcOk || rtcOk) {
         const role = asHost ? 'HOST criado' : 'Buscando Host';
         const transport = bcOk && rtcOk ? 'WebRTC + Canal Local' : bcOk ? 'Canal Local' : 'WebRTC P2P';
-        const msg = `LAN ${finalCode} (${role}) — ${transport} pronto. Compartilhe o código ou abra outra aba.`;
+        const msg = `${role} LAN ${finalCode} (${transport}). Mesma janela conecta automático; para 2 celulares diferentes use "GERAR CÓDIGO P2P".`;
         this.setStatus(asHost ? 'CONNECTED' : 'CONNECTING', msg);
         // Ping peers immediately so joiner discovers host quickly
         this.sendRaw({ type: 'PING', senderId: this.localId, ts: Date.now(), room: finalCode });
@@ -443,8 +562,8 @@ export class NetworkManager {
 
     if (!this.wsUrl || !/^wss?:\/\//i.test(this.wsUrl)) {
       this.setStatus(
-        'FALLBACK_LOCAL',
-        `Sala ${room} criada em modo local (configure um servidor WSS válido em CONFIG para internet real).`
+        'CONNECTED',
+        `Sala ${room} criada (HOST P2P pronto!). Use "GERAR CÓDIGO P2P" para conectar outro aparelho ou informe um WSS em CONFIG.`
       );
       return;
     }

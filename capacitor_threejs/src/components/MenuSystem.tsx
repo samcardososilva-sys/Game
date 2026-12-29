@@ -41,6 +41,10 @@ interface MenuSystemProps {
   onHostOnline: (roomCode: string, roomName: string) => void;
   onRequestJoinOnline: (roomCode: string, playerName: string) => void;
   onCopyInvite: () => Promise<boolean>;
+  onGenerateP2PCode: (roomCode: string, mode: 'LAN' | 'ONLINE') => Promise<{ ok: boolean; code: string; message: string }>;
+  onAcceptP2PCode: (code: string) => Promise<{ ok: boolean; answerCode?: string; message: string }>;
+  onCopyText: (text: string) => Promise<boolean>;
+  initialRoomCode?: string;
   onReconnectNetwork: () => void;
   onDisconnectNetwork: () => void;
   onApproveJoin: (requestId: string) => void;
@@ -95,6 +99,10 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   onHostOnline,
   onRequestJoinOnline,
   onCopyInvite,
+  onGenerateP2PCode,
+  onAcceptP2PCode,
+  onCopyText,
+  initialRoomCode,
   onReconnectNetwork,
   onDisconnectNetwork,
   onApproveJoin,
@@ -111,11 +119,15 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   onMusicMute,
 }) => {
   const [selectedPhase, setSelectedPhase] = useState(1);
-  const [lanRoom, setLanRoom] = useState('PV-7777');
-  const [onlineCode, setOnlineCode] = useState('ON-2026');
+  const [lanRoom, setLanRoom] = useState(initialRoomCode || 'PV-7777');
+  const [onlineCode, setOnlineCode] = useState(initialRoomCode || 'ON-2026');
   const [onlineName, setOnlineName] = useState('Porto Velho Tático');
   const [playerName, setPlayerName] = useState('OPERADOR');
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+  const [p2pOutCode, setP2pOutCode] = useState('');
+  const [p2pInCode, setP2pInCode] = useState('');
+  const [p2pFeedback, setP2pFeedback] = useState<string | null>(null);
+  const [p2pBusy, setP2pBusy] = useState(false);
 
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
@@ -130,12 +142,106 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
     window.setTimeout(() => setCopiedMsg(null), 2400);
   };
 
-  const handleOpenFolderClick = async () => {
-    const handled = await onTryOpenFolderFSAPI();
-    if (!handled) {
-      folderInputRef.current?.click();
+  const handleGenerateP2P = async (room: string, mode: 'LAN' | 'ONLINE') => {
+    setP2pBusy(true);
+    setP2pFeedback('Gerando Código P2P...');
+    const res = await onGenerateP2PCode(room, mode);
+    setP2pBusy(false);
+    if (res.ok && res.code) {
+      setP2pOutCode(res.code);
+      const copied = await onCopyText(res.code);
+      setP2pFeedback(copied ? '✅ Código P2P gerado e copiado! Envie ao amigo.' : '✅ Código P2P gerado! Toque em COPIAR abaixo.');
+    } else {
+      setP2pFeedback(`⚠️ ${res.message}`);
     }
   };
+
+  const handleAcceptP2P = async () => {
+    setP2pBusy(true);
+    setP2pFeedback('Processando Código P2P...');
+    const res = await onAcceptP2PCode(p2pInCode);
+    setP2pBusy(false);
+    if (res.ok && res.answerCode) {
+      setP2pOutCode(res.answerCode);
+      const copied = await onCopyText(res.answerCode);
+      setP2pFeedback(copied ? '✅ Resposta P2P copiada! Envie de volta ao Host.' : '✅ Resposta P2P gerada! Copie e envie ao Host.');
+    } else if (res.ok) {
+      setP2pFeedback(`✅ ${res.message}`);
+    } else {
+      setP2pFeedback(`⚠️ ${res.message}`);
+    }
+  };
+
+  // CRITICAL: Trigger file picker SYNCHRONOUSLY inside user gesture so WebView & mobile Chrome NEVER block it!
+  const handleOpenFolderClick = () => {
+    const supportsDirPicker =
+      typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
+    if (supportsDirPicker) {
+      void onTryOpenFolderFSAPI().then((handled) => {
+        if (!handled) {
+          filesInputRef.current?.click();
+        }
+      });
+    } else {
+      // On Android WebView & mobile browsers, webkitdirectory often fails silently — open multi-audio SAF directly!
+      filesInputRef.current?.click();
+    }
+  };
+
+  const handleOpenFolderLegacy = () => {
+    if (folderInputRef.current) {
+      folderInputRef.current.click();
+    }
+  };
+
+  const renderP2PBox = (room: string, mode: 'LAN' | 'ONLINE') => (
+    <div className="p2p-box">
+      <div className="section-label">CONEXÃO DIRETA 2 CELULARES (SEM SERVIDOR / P2P)</div>
+      <div className="pill-row">
+        <button
+          className="pill-btn active-sky"
+          disabled={p2pBusy}
+          onClick={() => void handleGenerateP2P(room, mode)}
+        >
+          🔑 GERAR CÓDIGO P2P
+        </button>
+        {p2pOutCode && (
+          <button
+            className="pill-btn active-runner"
+            onClick={() =>
+              void onCopyText(p2pOutCode).then((ok) =>
+                setP2pFeedback(ok ? '✅ Código copiado!' : 'Selecione e copie o texto abaixo.')
+              )
+            }
+          >
+            📋 COPIAR CÓDIGO
+          </button>
+        )}
+      </div>
+      {p2pOutCode && (
+        <textarea
+          className="lan-input p2p-textarea"
+          readOnly
+          value={p2pOutCode}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
+      <textarea
+        className="lan-input p2p-textarea"
+        placeholder="Cole aqui o Código P2P recebido do amigo..."
+        value={p2pInCode}
+        onChange={(e) => setP2pInCode(e.target.value)}
+      />
+      <button
+        className="pill-btn active-police"
+        disabled={p2pBusy || !p2pInCode.trim()}
+        onClick={() => void handleAcceptP2P()}
+      >
+        🤝 CONECTAR CÓDIGO P2P
+      </button>
+      {p2pFeedback && <div className="net-status-msg" style={{ color: '#bae6fd' }}>{p2pFeedback}</div>}
+    </div>
+  );
 
   const renderRoomStatusCard = () => (
     <div className="net-status-card">
@@ -349,6 +455,7 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
               </button>
             </div>
             {renderRoomStatusCard()}
+            {renderP2PBox(lanRoom, 'LAN')}
           </div>
         )}
 
@@ -387,6 +494,7 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
             </div>
 
             {renderRoomStatusCard()}
+            {renderP2PBox(onlineCode, 'ONLINE')}
 
             {joinRequests.length > 0 && (
               <div className="approval-box">
@@ -493,7 +601,10 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
                 🎵 ESCOLHER ÁUDIOS (APK / CELULAR)
               </button>
               <button className="menu-action-btn" style={{ flex: 1 }} onClick={handleOpenFolderClick}>
-                📂 ABRIR PASTA (NAVEGADOR)
+                📂 ABRIR PASTA
+              </button>
+              <button className="pill-btn" style={{ flex: 'none', minWidth: 96 }} onClick={handleOpenFolderLegacy}>
+                📁 PASTA PC
               </button>
             </div>
             {musicState.isLoading && (

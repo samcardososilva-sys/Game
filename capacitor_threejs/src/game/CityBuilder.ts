@@ -18,6 +18,15 @@ export interface CityBuildResult {
 export const ROAD_COORDS = [-96, -48, 0, 48, 96];
 export const WORLD_LIMIT = 140;
 
+/** Ensures trees, poles, hydrants, and benches stay strictly on sidewalks (never inside roads or intersections). */
+function isSafeSidewalkSpot(x: number, z: number, clearance = 8.9): boolean {
+  for (const rc of ROAD_COORDS) {
+    if (Math.abs(x - rc) < clearance) return false;
+    if (Math.abs(z - rc) < clearance) return false;
+  }
+  return true;
+}
+
 export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult {
   const group = new THREE.Group();
   const colliders: WorldBoxCollider[] = [];
@@ -523,6 +532,10 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
   for (const rc of ROAD_COORDS) {
     if (Math.abs(rc) > 96) continue;
     for (let z = -88; z <= 88; z += 32) {
+      // Never place streetlamp poles across perpendicular cross-streets!
+      const crossClear = ROAD_COORDS.every((cross) => Math.abs(z - cross) >= 8.2);
+      if (!crossClear) continue;
+
       for (const side of [-8.2, 8.2]) {
         const lx = rc + side;
         const pole = new THREE.Mesh(lampPoleGeo, poleMat);
@@ -538,23 +551,34 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
         streetLampMeshes.push(head);
         colliders.push({ minX: lx - 0.22, maxX: lx + 0.22, minZ: z - 0.22, maxZ: z + 0.22, kind: 'POLE' });
       }
-      if (Math.abs(z) % 48 !== 0 && Math.abs(rc) <= 48) {
-        buildOrganicTree(rc - 9.9, z + 10, 0.95);
+
+      if (Math.abs(rc) <= 48) {
+        const treeX = rc - 9.9;
+        const treeZ = z + 10;
+        if (isSafeSidewalkSpot(treeX, treeZ, 9.0)) {
+          buildOrganicTree(treeX, treeZ, 0.95);
+        }
         if (rc === 0) {
-          const hyd = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.72, 10), hydrantMat);
-          hyd.position.set(8.7, 0.52, z + 6);
-          group.add(hyd);
-          const bench = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 1.9), benchMat);
-          bench.position.set(9.8, 0.38, z + 12);
-          group.add(bench);
+          if (isSafeSidewalkSpot(8.9, z + 6, 8.2)) {
+            const hyd = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.72, 10), hydrantMat);
+            hyd.position.set(8.9, 0.52, z + 6);
+            group.add(hyd);
+          }
+          if (isSafeSidewalkSpot(9.8, z + 12, 8.5)) {
+            const bench = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 1.9), benchMat);
+            bench.position.set(9.8, 0.38, z + 12);
+            group.add(bench);
+          }
         }
       }
     }
   }
 
-  // Harbor palm-scale coastal promenade trees
+  // Harbor coastal promenade trees — strictly clear of all north-south avenues!
   for (let x = -88; x <= 88; x += 22) {
-    if (Math.abs(x) > 10) buildOrganicTree(x, 104, 1.15);
+    if (Math.abs(x) > 10 && isSafeSidewalkSpot(x, 107, 9.2)) {
+      buildOrganicTree(x, 107, 1.15);
+    }
   }
 
   const firePositions = [

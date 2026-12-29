@@ -208,21 +208,23 @@ export function createCityTextureBank(): CityTextureBank {
       512,
       (ctx, w, h) => {
         const rand = seededRand(42);
-        ctx.fillStyle = '#242932';
+        // Realistic neutral warm-dark asphalt charcoal (no blue-slate tint)
+        ctx.fillStyle = '#2f3134';
         ctx.fillRect(0, 0, w, h);
-        for (let i = 0; i < 11000; i++) {
-          const g = 22 + Math.floor(rand() * 42);
-          ctx.fillStyle = `rgb(${g},${g + 2},${g + 5})`;
+        for (let i = 0; i < 12000; i++) {
+          const g = 34 + Math.floor(rand() * 38);
+          const warm = rand() > 0.65 ? 2 : 0;
+          ctx.fillStyle = `rgb(${g + warm},${g + warm},${g})`;
           ctx.fillRect(rand() * w, rand() * h, 2, 2);
         }
-        // Darkened rubber tire tracks
-        ctx.fillStyle = 'rgba(8,12,18,0.34)';
+        // Subtle worn tire track grooves (darker charcoal rubber)
+        ctx.fillStyle = 'rgba(18,19,21,0.34)';
         ctx.fillRect(w * 0.19, 0, 28, h);
         ctx.fillRect(w * 0.34, 0, 28, h);
         ctx.fillRect(w * 0.60, 0, 28, h);
         ctx.fillRect(w * 0.75, 0, 28, h);
         // Tar repair seams & branching cracks
-        ctx.strokeStyle = 'rgba(10,12,16,0.72)';
+        ctx.strokeStyle = 'rgba(14,15,17,0.78)';
         ctx.lineWidth = 2.2;
         for (let c = 0; c < 12; c++) {
           let cx = rand() * w;
@@ -236,26 +238,26 @@ export function createCityTextureBank(): CityTextureBank {
           }
           ctx.stroke();
         }
-        // Reflective wet puddle patches
+        // Neutral damp asphalt patches (no artificial blue puddles)
         for (const p of puddleList) {
           const grad = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.r);
-          grad.addColorStop(0, 'rgba(72,108,148,0.32)');
-          grad.addColorStop(0.6, 'rgba(40,62,88,0.16)');
-          grad.addColorStop(1, 'rgba(30,45,68,0)');
+          grad.addColorStop(0, 'rgba(20,21,23,0.42)');
+          grad.addColorStop(0.6, 'rgba(28,30,32,0.18)');
+          grad.addColorStop(1, 'rgba(38,40,42,0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Detailed storm drain grates & manhole cover
-        ctx.fillStyle = '#3b434f';
+        // Detailed cast-iron manhole cover & storm grate
+        ctx.fillStyle = '#474a4f';
         ctx.beginPath();
         ctx.arc(w * 0.16, h * 0.62, 18, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#151921';
+        ctx.strokeStyle = '#1b1d20';
         ctx.lineWidth = 3;
         ctx.stroke();
-        ctx.strokeStyle = '#1f252e';
+        ctx.strokeStyle = '#25272b';
         ctx.lineWidth = 2;
         for (let gx = -10; gx <= 10; gx += 5) {
           ctx.beginPath();
@@ -263,19 +265,19 @@ export function createCityTextureBank(): CityTextureBank {
           ctx.lineTo(w * 0.16 + gx, h * 0.62 + 12);
           ctx.stroke();
         }
-        // Curb gutter edges
-        ctx.fillStyle = '#525b68';
-        ctx.fillRect(0, 0, 20, h);
-        ctx.fillRect(w - 20, 0, 20, h);
-        ctx.fillStyle = '#374151';
-        ctx.fillRect(20, 0, 8, h);
-        ctx.fillRect(w - 28, 0, 8, h);
-        // Double yellow center stripe with subtle wear
+        // Light concrete curb gutter edges for crisp contrast against dark asphalt
+        ctx.fillStyle = '#9aa1a9';
+        ctx.fillRect(0, 0, 18, h);
+        ctx.fillRect(w - 18, 0, 18, h);
+        ctx.fillStyle = '#43464b';
+        ctx.fillRect(18, 0, 8, h);
+        ctx.fillRect(w - 26, 0, 8, h);
+        // Double yellow center stripe
         ctx.fillStyle = '#eab308';
         ctx.fillRect(w * 0.5 - 12, 0, 8, h);
         ctx.fillRect(w * 0.5 + 4, 0, 8, h);
-        // Dashed white lane dividers
-        ctx.fillStyle = 'rgba(235,240,245,0.9)';
+        // Crisp dashed white lane dividers
+        ctx.fillStyle = 'rgba(240,242,245,0.92)';
         for (let y = 24; y < h; y += 128) {
           ctx.fillRect(w * 0.25 - 4, y, 8, 60);
           ctx.fillRect(w * 0.75 - 4, y, 8, 60);
@@ -360,14 +362,14 @@ export function createCityTextureBank(): CityTextureBank {
   const intersection = reg(
     makeTex(512, 512, (ctx, w, h) => {
       const rand = seededRand(99);
-      ctx.fillStyle = '#282f38';
+      ctx.fillStyle = '#303235';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 6000; i++) {
-        const g = 28 + Math.floor(rand() * 34);
-        ctx.fillStyle = `rgb(${g},${g + 2},${g + 5})`;
+      for (let i = 0; i < 6500; i++) {
+        const g = 34 + Math.floor(rand() * 34);
+        ctx.fillStyle = `rgb(${g},${g},${g})`;
         ctx.fillRect(rand() * w, rand() * h, 2, 2);
       }
-      ctx.fillStyle = 'rgba(236,241,247,0.92)';
+      ctx.fillStyle = 'rgba(240,242,245,0.94)';
       for (let i = 42; i < w - 42; i += 52) {
         ctx.fillRect(i, 12, 28, 56);
         ctx.fillRect(i, h - 68, 28, 56);
@@ -377,12 +379,12 @@ export function createCityTextureBank(): CityTextureBank {
       // White stop bars
       ctx.fillRect(12, 74, w * 0.44, 10);
       ctx.fillRect(w * 0.54, h - 84, w * 0.44, 10);
-      // Center storm manhole
-      ctx.fillStyle = '#334155';
+      // Center cast-iron manhole
+      ctx.fillStyle = '#474a4f';
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, 22, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#111827';
+      ctx.strokeStyle = '#1b1d20';
       ctx.lineWidth = 4;
       ctx.stroke();
     })
@@ -394,17 +396,18 @@ export function createCityTextureBank(): CityTextureBank {
       256,
       (ctx, w, h) => {
         const rand = seededRand(12);
-        ctx.fillStyle = '#757f8d';
+        // Lighter concrete gray sidewalk slabs for strong daylight/night separation from asphalt
+        ctx.fillStyle = '#b9bfc7';
         ctx.fillRect(0, 0, w, h);
         for (let y = 0; y < h; y += 64) {
           for (let x = 0; x < w; x += 64) {
-            const tint = 104 + Math.floor(rand() * 22);
-            ctx.fillStyle = `rgb(${tint},${tint + 5},${tint + 12})`;
+            const tint = 176 + Math.floor(rand() * 24);
+            ctx.fillStyle = `rgb(${tint},${tint + 2},${tint + 4})`;
             ctx.fillRect(x + 2, y + 2, 60, 60);
           }
         }
-        ctx.strokeStyle = '#3f4754';
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#7b828b';
+        ctx.lineWidth = 3.5;
         for (let i = 0; i <= w; i += 64) {
           ctx.beginPath();
           ctx.moveTo(i, 0);
@@ -415,9 +418,9 @@ export function createCityTextureBank(): CityTextureBank {
           ctx.lineTo(w, i);
           ctx.stroke();
         }
-        for (let i = 0; i < 1500; i++) {
-          const g = 88 + Math.floor(rand() * 44);
-          ctx.fillStyle = `rgba(${g},${g + 3},${g + 7},0.32)`;
+        for (let i = 0; i < 1800; i++) {
+          const g = 152 + Math.floor(rand() * 52);
+          ctx.fillStyle = `rgba(${g},${g + 1},${g + 2},0.34)`;
           ctx.fillRect(rand() * w, rand() * h, 2, 2);
         }
       },
@@ -658,71 +661,133 @@ export function createCityTextureBank(): CityTextureBank {
 
   const policeLivery = reg(
     makeTex(512, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#0f172a';
+      // Metallic deep navy base with subtle vertical clearcoat shading
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#172554');
+      bg.addColorStop(0.5, '#0f172a');
+      bg.addColorStop(1, '#090e1a');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(w * 0.22, 0, w * 0.56, h);
+      // White tactical door panel
+      const door = ctx.createLinearGradient(0, 0, 0, h);
+      door.addColorStop(0, '#f8fafc');
+      door.addColorStop(1, '#dce3ec');
+      ctx.fillStyle = door;
+      ctx.fillRect(w * 0.21, 0, w * 0.58, h);
+      // Blue & gold reflective stripes
       ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(0, h * 0.72, w, 24);
+      ctx.fillRect(0, h * 0.68, w, 26);
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(0, h * 0.82, w, 8);
+      ctx.fillRect(0, h * 0.79, w, 8);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(0, h * 0.65, w, 4);
+      // Crisp panel seams
+      ctx.strokeStyle = 'rgba(15,23,42,0.45)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(w * 0.21, 4, w * 0.29, h - 8);
+      ctx.strokeRect(w * 0.50, 4, w * 0.29, h - 8);
+      // Shield emblem + typography
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 52px sans-serif';
+      ctx.font = '900 50px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('POLÍCIA', w / 2, h / 2 + 10);
+      ctx.fillText('POLÍCIA', w / 2, h * 0.42);
+      ctx.fillStyle = '#1e3a8a';
       ctx.font = 'bold 20px monospace';
-      ctx.fillText('ROTA 190 • PORTO SUL', w / 2, h / 2 + 44);
+      ctx.fillText('ROTA 190 • PORTO VELHO', w / 2, h * 0.56);
     })
   );
 
   const fireLivery = reg(
     makeTex(512, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#dc2626';
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#ef4444');
+      bg.addColorStop(0.55, '#dc2626');
+      bg.addColorStop(1, '#991b1b');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
+      // Metallic roller shutter ribs
+      for (let y = 18; y < h * 0.52; y += 14) {
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.fillRect(0, y, w, 3);
+      }
+      // High-visibility safety chevrons & reflective stripes
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(0, h * 0.56, w, 32);
+      ctx.fillRect(0, h * 0.56, w, 30);
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(0, h * 0.70, w, 20);
-      ctx.font = 'bold 48px sans-serif';
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, h * 0.80, w, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 48px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('BOMBEIROS', w / 2, 96);
+      ctx.fillText('BOMBEIROS', w / 2, 92);
+      ctx.fillStyle = '#fef08a';
       ctx.font = 'bold 22px monospace';
-      ctx.fillText('RESGATE 193', w / 2, 130);
+      ctx.fillText('ABT-193 • RESGATE', w / 2, 128);
     })
   );
 
   const busLivery = reg(
     makeTex(512, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#f1f5f9';
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#f8fafc');
+      bg.addColorStop(1, '#d8dee6');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
+      // Lower sky-blue & yellow transit stripes
       ctx.fillStyle = '#0284c7';
-      ctx.fillRect(0, h * 0.54, w, 52);
+      ctx.fillRect(0, h * 0.44, w, 68);
       ctx.fillStyle = '#eab308';
-      ctx.fillRect(0, h * 0.75, w, 18);
+      ctx.fillRect(0, h * 0.72, w, 20);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, h * 0.82, w, 12);
+      // Panel seam lines
+      ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+      ctx.lineWidth = 3;
+      for (let x = 96; x < w; x += 108) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 42px sans-serif';
+      ctx.font = '900 42px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PORTO TRANS', w / 2, 86);
+      ctx.fillText('PORTO TRANS', w / 2, 74);
       ctx.fillStyle = '#f8fafc';
       ctx.font = 'bold 22px monospace';
-      ctx.fillText('LINHA 402 • CENTRO / PORTO', w / 2, 174);
+      ctx.fillText('LINHA 402 • CENTRO / PORTO', w / 2, 152);
     })
   );
 
   const truckLivery = reg(
     makeTex(512, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#e2e8f0';
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#f1f5f9');
+      bg.addColorStop(1, '#cbd5e1');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
-      for (let x = 0; x < w; x += 36) {
-        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+      // Corrugated box ribs & metallic frame rivets
+      for (let x = 0; x < w; x += 28) {
+        ctx.fillStyle = 'rgba(0,0,0,0.09)';
         ctx.fillRect(x, 0, 3, h);
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(x + 3, 0, 2, h);
       }
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(5, 5, w - 10, h - 10);
       ctx.fillStyle = '#ea580c';
-      ctx.fillRect(0, h * 0.68, w, 28);
-      ctx.fillStyle = '#1e293b';
-      ctx.font = 'bold 48px sans-serif';
+      ctx.fillRect(0, h * 0.66, w, 34);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, h * 0.80, w, 10);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 48px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('CARGA SUL', w / 2, 114);
+      ctx.fillStyle = '#ea580c';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('LOGÍSTICA & FRETE • PV', w / 2, 146);
     })
   );
 

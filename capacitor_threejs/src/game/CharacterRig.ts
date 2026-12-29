@@ -639,25 +639,32 @@ export function createArticulatedCharacter(
       this.phase = (this.phase + dt * freq * strideCoupling) % (Math.PI * 2);
 
       const s = Math.sin(this.phase);
-      const c = Math.cos(this.phase);
-      const amp = this.blendWalk * 0.56 + this.blendRun * 0.96;
+      const amp = this.blendWalk * 0.58 + this.blendRun * 1.02;
 
-      // Grounded vertical hip bounce (prevents skating!) + idle breathing
+      // Grounded vertical hip bounce (prevents skating!) + idle breathing + natural drop on sprint
       const breathe = Math.sin(this.phase) * 0.012 * (1 - Math.min(1, amp));
-      hips.position.y = 0.94 + Math.abs(s) * (this.blendWalk * 0.036 + this.blendRun * 0.072) + breathe;
+      const hipDrop = this.blendRun * 0.055;
+      hips.position.y = 0.94 - hipDrop + Math.abs(s) * (this.blendWalk * 0.036 + this.blendRun * 0.088) + breathe;
 
-      const baseLean = this.operatorClass === 'CORREDOR' ? 0.07 : 0.02;
-      spine.rotation.x = baseLean + this.blendRun * 0.18 + this.blendAttack * 0.16;
-      torso.rotation.x = this.blendRun * 0.12;
-      torso.rotation.y = s * amp * 0.16 + this.blendAttack * Math.sin(this.attackTimer * 16) * 0.55;
+      const baseLean = this.operatorClass === 'CORREDOR' ? 0.08 : 0.02;
+      spine.rotation.x = baseLean + this.blendWalk * 0.05 + this.blendRun * 0.24 + this.blendAttack * 0.16;
+      torso.rotation.x = this.blendRun * 0.14;
+      torso.rotation.y = s * amp * 0.18 + this.blendAttack * Math.sin(this.attackTimer * 16) * 0.55;
 
-      // Leg stride with real knee & ankle articulation
-      leftLeg.hip.rotation.x = s * amp;
-      rightLeg.hip.rotation.x = -s * amp;
-      leftLeg.knee.rotation.x = Math.max(0, -c) * (this.blendWalk * 0.44 + this.blendRun * 0.92);
-      rightLeg.knee.rotation.x = Math.max(0, c) * (this.blendWalk * 0.44 + this.blendRun * 0.92);
-      leftLeg.foot.rotation.x = -leftLeg.knee.rotation.x * 0.35;
-      rightLeg.foot.rotation.x = -rightLeg.knee.rotation.x * 0.35;
+      // Biomechanical leg stride with strong phase-shifted knee bend (no straight peg-leg half-cycle!)
+      leftLeg.hip.rotation.x = s * amp - this.blendRun * 0.12;
+      rightLeg.hip.rotation.x = -s * amp - this.blendRun * 0.12;
+
+      const flexBase = this.blendWalk * 0.14 + this.blendRun * 0.28;
+      const kneeCurlL = Math.pow(Math.max(0, Math.sin(this.phase - 0.72)), 1.25);
+      const kneeCurlR = Math.pow(Math.max(0, Math.sin(this.phase + Math.PI - 0.72)), 1.25);
+      const kneeAmp = this.blendWalk * 0.68 + this.blendRun * 1.38;
+      leftLeg.knee.rotation.x = flexBase + kneeCurlL * kneeAmp;
+      rightLeg.knee.rotation.x = flexBase + kneeCurlR * kneeAmp;
+
+      // Ankle counter-flexion keeps boots natural through toe-off and heel strike
+      leftLeg.foot.rotation.x = -leftLeg.knee.rotation.x * 0.34 + Math.max(0, -s) * this.blendRun * 0.18;
+      rightLeg.foot.rotation.x = -rightLeg.knee.rotation.x * 0.34 + Math.max(0, s) * this.blendRun * 0.18;
 
       if (effective === 'ATTACK') {
         const punch = Math.sin((1 - this.attackTimer / 0.38) * Math.PI);
@@ -678,10 +685,10 @@ export function createArticulatedCharacter(
         rightArm.elbow.rotation.x = -0.22;
         hoseNozzle.visible = false;
       } else {
-        leftArm.shoulder.rotation.set(-s * amp * 0.85, 0, 0.06);
-        rightArm.shoulder.rotation.set(s * amp * 0.85, 0, -0.06);
-        leftArm.elbow.rotation.x = -0.18 - this.blendRun * 0.68;
-        rightArm.elbow.rotation.x = -0.18 - this.blendRun * 0.68;
+        leftArm.shoulder.rotation.set(-s * amp * 0.92, 0, 0.06);
+        rightArm.shoulder.rotation.set(s * amp * 0.92, 0, -0.06);
+        leftArm.elbow.rotation.x = -0.22 - this.blendWalk * 0.24 - this.blendRun * 1.05;
+        rightArm.elbow.rotation.x = -0.22 - this.blendWalk * 0.24 - this.blendRun * 1.05;
         hoseNozzle.visible = false;
       }
     },

@@ -292,7 +292,10 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
                     pendingFileCallback = filePathCallback
                     return try {
                         val acceptTypes = fileChooserParams?.acceptTypes
-                            ?.filter { it.isNotBlank() }
+                            ?.flatMap { it.split(',') }
+                            ?.map { it.trim() }
+                            ?.filter { it.contains('/') }
+                            ?.distinct()
                             ?.toTypedArray()
                             ?.ifEmpty { arrayOf("audio/*") }
                             ?: arrayOf("audio/*")

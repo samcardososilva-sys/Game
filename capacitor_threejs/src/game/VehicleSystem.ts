@@ -60,92 +60,277 @@ const RIM_MAT = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, metalness: 0.8
 const DISC_MAT = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.82, roughness: 0.38 });
 const CHROME_MAT = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.92, roughness: 0.16 });
 const GLASS_MAT = new THREE.MeshPhysicalMaterial({
-  color: 0x0d1726,
-  roughness: 0.08,
-  metalness: 0.25,
-  clearcoat: 0.9,
-  clearcoatRoughness: 0.06,
+  color: 0x0f2238,
+  roughness: 0.05,
+  metalness: 0.18,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.04,
   transparent: true,
-  opacity: 0.54,
+  opacity: 0.44,
+  depthWrite: false,
   side: THREE.DoubleSide,
 });
 const HEADLIGHT_MAT = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 2.0 });
 const TAILLIGHT_MAT = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 1.9 });
 const DARK_TRIM_MAT = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.62, metalness: 0.34 });
 
-function buildProfiledBodyGeometry(kind: VehicleKind, w: number, len: number): THREE.BufferGeometry {
+/** Lower solid beltline hull ONLY — leaves cabin greenhouse genuinely open for 360° real windows! */
+function buildLowerHullGeometry(kind: VehicleKind, w: number, len: number): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   const hl = len * 0.5;
+  let minY = 0.32;
+  let maxY = 1.0;
+
   if (kind === 'CITY_BUS') {
-    shape.moveTo(-hl, 0.38);
-    shape.lineTo(hl - 0.16, 0.38);
-    shape.quadraticCurveTo(hl, 0.38, hl, 0.68);
-    shape.lineTo(hl, 2.72);
-    shape.quadraticCurveTo(hl, 2.96, hl - 0.36, 2.96);
-    shape.lineTo(-hl + 0.26, 2.96);
-    shape.quadraticCurveTo(-hl, 2.96, -hl, 2.68);
+    minY = 0.38;
+    maxY = 1.48;
+    shape.moveTo(-hl, minY);
+    shape.lineTo(hl - 0.16, minY);
+    shape.quadraticCurveTo(hl, minY, hl, minY + 0.3);
+    shape.lineTo(hl, maxY);
+    shape.lineTo(-hl, maxY);
     shape.closePath();
   } else if (kind === 'FIRE_TRUCK') {
-    shape.moveTo(-hl, 0.44);
-    shape.lineTo(hl - 0.22, 0.44);
-    shape.lineTo(hl, 0.76);
-    shape.lineTo(hl, 2.35);
-    shape.quadraticCurveTo(hl, 2.58, hl - 0.34, 2.58);
-    shape.lineTo(hl * 0.15, 2.58);
-    shape.lineTo(hl * 0.15, 2.15);
-    shape.lineTo(-hl, 2.15);
+    minY = 0.44;
+    maxY = 2.15;
+    shape.moveTo(-hl, minY);
+    shape.lineTo(hl - 0.22, minY);
+    shape.lineTo(hl, minY + 0.32);
+    shape.lineTo(hl, 1.56);
+    shape.lineTo(hl * 0.15, 1.56);
+    shape.lineTo(hl * 0.15, maxY);
+    shape.lineTo(-hl, maxY);
     shape.closePath();
   } else if (kind === 'CARGO_TRUCK') {
-    shape.moveTo(hl * 0.18, 0.44);
-    shape.lineTo(hl - 0.18, 0.44);
-    shape.lineTo(hl, 0.80);
-    shape.lineTo(hl, 1.85);
-    shape.lineTo(hl - 0.32, 2.48);
-    shape.lineTo(hl * 0.18, 2.48);
+    minY = 0.44;
+    maxY = 1.58;
+    shape.moveTo(hl * 0.18, minY);
+    shape.lineTo(hl - 0.18, minY);
+    shape.lineTo(hl, minY + 0.36);
+    shape.lineTo(hl, maxY);
+    shape.lineTo(hl * 0.18, maxY);
     shape.closePath();
   } else if (kind === 'RUNNER_COUPE') {
-    shape.moveTo(-hl, 0.32);
-    shape.lineTo(hl - 0.22, 0.32);
-    shape.quadraticCurveTo(hl + 0.08, 0.48, hl - 0.18, 0.78);
-    shape.lineTo(hl * 0.46, 0.96);
-    shape.lineTo(hl * 0.10, 1.38);
-    shape.lineTo(-hl * 0.56, 1.36);
-    shape.lineTo(-hl + 0.26, 0.98);
-    shape.lineTo(-hl, 0.88);
+    minY = 0.32;
+    maxY = 0.90;
+    shape.moveTo(-hl, minY);
+    shape.lineTo(hl - 0.22, minY);
+    shape.quadraticCurveTo(hl + 0.08, 0.48, hl - 0.16, 0.78);
+    shape.lineTo(hl * 0.44, maxY);
+    shape.lineTo(-hl + 0.22, maxY);
+    shape.lineTo(-hl, 0.84);
     shape.closePath();
   } else if (kind === 'POLICE_SUV') {
-    shape.moveTo(-hl, 0.42);
-    shape.lineTo(hl - 0.18, 0.42);
+    minY = 0.42;
+    maxY = 1.12;
+    shape.moveTo(-hl, minY);
+    shape.lineTo(hl - 0.18, minY);
     shape.quadraticCurveTo(hl + 0.05, 0.64, hl - 0.1, 1.00);
-    shape.lineTo(hl * 0.44, 1.14);
-    shape.lineTo(hl * 0.18, 1.84);
-    shape.lineTo(-hl + 0.26, 1.84);
-    shape.quadraticCurveTo(-hl, 1.62, -hl, 1.06);
+    shape.lineTo(hl * 0.44, maxY);
+    shape.lineTo(-hl + 0.12, maxY);
+    shape.lineTo(-hl, 1.04);
     shape.closePath();
   } else {
     // CIVIL_SEDAN
-    shape.moveTo(-hl, 0.36);
-    shape.lineTo(hl - 0.2, 0.36);
-    shape.quadraticCurveTo(hl + 0.05, 0.56, hl - 0.15, 0.89);
-    shape.lineTo(hl * 0.42, 0.99);
-    shape.lineTo(hl * 0.16, 1.50);
-    shape.lineTo(-hl * 0.46, 1.50);
-    shape.lineTo(-hl * 0.74, 0.98);
-    shape.lineTo(-hl, 0.86);
+    minY = 0.36;
+    maxY = 0.96;
+    shape.moveTo(-hl, minY);
+    shape.lineTo(hl - 0.2, minY);
+    shape.quadraticCurveTo(hl + 0.05, 0.56, hl - 0.14, 0.88);
+    shape.lineTo(hl * 0.42, maxY);
+    shape.lineTo(-hl * 0.74, maxY);
+    shape.lineTo(-hl, 0.84);
     shape.closePath();
   }
 
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: w - 0.12,
     bevelEnabled: true,
-    bevelThickness: 0.12,
-    bevelSize: 0.08,
-    bevelSegments: 3,
+    bevelThickness: 0.10,
+    bevelSize: 0.06,
+    bevelSegments: 2,
   });
   geo.rotateY(-Math.PI / 2);
   geo.translate((w - 0.12) * 0.5, 0, 0);
   geo.computeVertexNormals();
+
+  // Normalize side UVs cleanly so painted liveries (POLÍCIA, BOMBEIROS, PORTO TRANS) read sharply!
+  const pos = geo.getAttribute('position');
+  const uv = geo.getAttribute('uv');
+  const nrm = geo.getAttribute('normal');
+  const ySpan = Math.max(0.2, maxY - minY);
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+    const nx = Math.abs(nrm.getX(i));
+    if (nx > 0.45) {
+      const u = (pz + hl) / len;
+      const v = (py - minY) / ySpan;
+      uv.setXY(i, Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v)));
+    } else {
+      uv.setXY(i, (px + w * 0.5) / w * 0.12, (pz + hl) / len * 0.12);
+    }
+  }
+  uv.needsUpdate = true;
   return geo;
+}
+
+/** Builds a real 3D open-cabin greenhouse with roof panel, slender pillars & translucent FRONT/SIDE/REAR glass. */
+function buildVehicleGreenhouse(
+  kind: VehicleKind,
+  w: number,
+  len: number,
+  chassisMat: THREE.Material
+): { group: THREE.Group; glassY: number; glassZ: number } {
+  const g = new THREE.Group();
+  const hl = len * 0.5;
+  const hw = w * 0.45;
+
+  const addPillar = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, thick = 0.068) => {
+    const p0 = new THREE.Vector3(x0, y0, z0);
+    const p1 = new THREE.Vector3(x1, y1, z1);
+    const dir = p1.clone().sub(p0);
+    const dist = dir.length();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(thick, dist, thick * 1.15), DARK_TRIM_MAT);
+    mesh.position.copy(p0).add(p1).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    g.add(mesh);
+  };
+
+  if (kind === 'CITY_BUS') {
+    const beltY = 1.48;
+    const roofY = 2.84;
+    const fZ = hl - 0.04;
+    const rZ = -hl + 0.08;
+    const h = roofY - beltY;
+    // Roof shell
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.18, len - 0.12), chassisMat);
+    roof.position.set(0, roofY + 0.08, 0);
+    roof.castShadow = true;
+    g.add(roof);
+    // Pillars (front, rear + 4 intermediate side mullions)
+    for (const sx of [-hw, hw]) {
+      for (const pz of [fZ, fZ - 2.1, 0, -2.1, rZ]) {
+        addPillar(sx, beltY, pz, sx * 0.96, roofY, pz, 0.09);
+      }
+      // Continuous panoramic side glass
+      const sg = new THREE.Mesh(new THREE.PlaneGeometry(fZ - rZ - 0.08, h - 0.06), GLASS_MAT);
+      sg.rotation.y = sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      sg.position.set(sx * 0.98, beltY + h * 0.5, (fZ + rZ) * 0.5);
+      g.add(sg);
+    }
+    // Front & rear full-width glass
+    const fg = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, h - 0.08), GLASS_MAT);
+    fg.position.set(0, beltY + h * 0.5, fZ + 0.01);
+    g.add(fg);
+    const rg = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.88, h - 0.16), GLASS_MAT);
+    rg.rotation.y = Math.PI;
+    rg.position.set(0, beltY + h * 0.52, rZ - 0.01);
+    g.add(rg);
+    return { group: g, glassY: beltY + h * 0.5, glassZ: fZ };
+  }
+
+  if (kind === 'FIRE_TRUCK' || kind === 'CARGO_TRUCK') {
+    const beltY = 1.56;
+    const roofY = kind === 'FIRE_TRUCK' ? 2.52 : 2.46;
+    const fBaseZ = hl - 0.03;
+    const fTopZ = hl - 0.34;
+    const rZ = kind === 'FIRE_TRUCK' ? hl * 0.16 : hl * 0.19;
+    const cabLen = fTopZ - rZ;
+    const h = roofY - beltY;
+    // Cab roof
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.16, cabLen + 0.18), chassisMat);
+    roof.position.set(0, roofY + 0.06, (fTopZ + rZ) * 0.5);
+    roof.castShadow = true;
+    g.add(roof);
+    for (const sx of [-hw, hw]) {
+      addPillar(sx, beltY, fBaseZ, sx * 0.95, roofY, fTopZ, 0.085);
+      addPillar(sx, beltY, rZ, sx * 0.95, roofY, rZ, 0.095);
+      const sideH = h - 0.06;
+      const sg = new THREE.Mesh(new THREE.PlaneGeometry(cabLen + 0.12, sideH), GLASS_MAT);
+      sg.rotation.y = sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      sg.position.set(sx * 0.97, beltY + sideH * 0.5, (fTopZ + rZ) * 0.5);
+      g.add(sg);
+    }
+    // Sloped front windshield
+    const wsLen = Math.hypot(roofY - beltY, fBaseZ - fTopZ);
+    const wsTilt = -Math.atan2(fBaseZ - fTopZ, roofY - beltY);
+    const fg = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.9, wsLen), GLASS_MAT);
+    fg.position.set(0, (beltY + roofY) * 0.5, (fBaseZ + fTopZ) * 0.5 + 0.01);
+    fg.rotation.x = wsTilt;
+    g.add(fg);
+    // Rear cab window
+    const rg = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.86, h * 0.72), GLASS_MAT);
+    rg.rotation.y = Math.PI;
+    rg.position.set(0, beltY + h * 0.52, rZ - 0.01);
+    g.add(rg);
+    return { group: g, glassY: beltY + h * 0.5, glassZ: (fBaseZ + fTopZ) * 0.5 };
+  }
+
+  // Passenger cars (RUNNER_COUPE, POLICE_SUV, CIVIL_SEDAN) — real 360° open-cabin greenhouse!
+  const isSuv = kind === 'POLICE_SUV';
+  const isCoupe = kind === 'RUNNER_COUPE';
+  const beltY = isSuv ? 1.12 : isCoupe ? 0.90 : 0.96;
+  const roofY = isSuv ? 1.84 : isCoupe ? 1.37 : 1.50;
+  const fBaseZ = hl * (isSuv ? 0.44 : isCoupe ? 0.42 : 0.41);
+  const fTopZ = hl * (isSuv ? 0.16 : isCoupe ? 0.06 : 0.13);
+  const rTopZ = -hl * (isSuv ? 0.78 : isCoupe ? 0.46 : 0.44);
+  const rBaseZ = -hl * (isSuv ? 0.90 : isCoupe ? 0.74 : 0.72);
+  const roofW = w * (isSuv ? 0.86 : 0.80);
+  const roofHW = roofW * 0.5;
+  const roofLen = fTopZ - rTopZ;
+  const h = roofY - beltY;
+
+  // Solid painted roof panel
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(roofW, 0.10, roofLen + 0.08), chassisMat);
+  roof.position.set(0, roofY + 0.03, (fTopZ + rTopZ) * 0.5);
+  roof.castShadow = true;
+  g.add(roof);
+
+  // Pillars (A, B, C + rear D for SUV) + subtle dark cabin floor lip
+  const bBaseZ = (fBaseZ + rBaseZ) * 0.5 + 0.12;
+  const bTopZ = (fTopZ + rTopZ) * 0.5 + 0.10;
+  for (const sx of [-1, 1]) {
+    addPillar(sx * hw, beltY, fBaseZ, sx * roofHW, roofY, fTopZ, 0.062); // A-pillar
+    addPillar(sx * hw, beltY, bBaseZ, sx * roofHW, roofY, bTopZ, 0.058); // B-pillar
+    addPillar(sx * hw, beltY, rBaseZ, sx * roofHW, roofY, rTopZ, 0.078); // C/D-pillar
+
+    // Custom trapezoid side window geometry for exact flush fit!
+    const sideShape = new THREE.Shape();
+    sideShape.moveTo(fBaseZ - 0.03, beltY + 0.02);
+    sideShape.lineTo(rBaseZ + 0.03, beltY + 0.02);
+    sideShape.lineTo(rTopZ + 0.03, roofY - 0.02);
+    sideShape.lineTo(fTopZ - 0.03, roofY - 0.02);
+    sideShape.closePath();
+    const sGeo = new THREE.ShapeGeometry(sideShape);
+    // Align shape +X -> +Z so side windows match vehicle profile precisely
+    sGeo.rotateY(-Math.PI / 2);
+    const sg = new THREE.Mesh(sGeo, GLASS_MAT);
+    sg.position.set(sx * ((hw + roofHW) * 0.5), 0, 0);
+    // Slight inward tumblehome tilt matching pillars
+    sg.rotation.z = sx * Math.atan2(hw - roofHW, h);
+    g.add(sg);
+  }
+
+  // Front windshield glass pane
+  const fLen = Math.hypot(h, fBaseZ - fTopZ);
+  const fTilt = -Math.atan2(fBaseZ - fTopZ, h);
+  const fg = new THREE.Mesh(new THREE.PlaneGeometry(roofW * 1.04, fLen), GLASS_MAT);
+  fg.position.set(0, (beltY + roofY) * 0.5, (fBaseZ + fTopZ) * 0.5);
+  fg.rotation.x = fTilt;
+  g.add(fg);
+
+  // Rear window glass pane
+  const rLen = Math.hypot(h, rTopZ - rBaseZ);
+  const rTilt = Math.atan2(rTopZ - rBaseZ, h);
+  const rg = new THREE.Mesh(new THREE.PlaneGeometry(roofW * 1.02, rLen), GLASS_MAT);
+  rg.position.set(0, (beltY + roofY) * 0.5, (rTopZ + rBaseZ) * 0.5);
+  rg.rotation.y = Math.PI;
+  rg.rotation.x = -rTilt;
+  g.add(rg);
+
+  return { group: g, glassY: (beltY + roofY) * 0.5, glassZ: (fBaseZ + fTopZ) * 0.5 };
 }
 
 function buildInteriorCockpit(
@@ -393,12 +578,17 @@ export function createVehicleMesh(
     });
   }
 
-  // Sculpted beveled exterior shell (inside exteriorGroup so COCKPIT hides shell cleanly!)
-  const bodyGeo = buildProfiledBodyGeometry(kind, w, len);
+  // Sculpted 2-tier exterior: lower solid beltline hull + open greenhouse with real 360° glass & pillars!
+  const bodyGeo = buildLowerHullGeometry(kind, w, len);
   const bodyMesh = new THREE.Mesh(bodyGeo, chassisMat);
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
   exteriorGroup.add(bodyMesh);
+
+  const greenhouse = buildVehicleGreenhouse(kind, w, len, chassisMat);
+  exteriorGroup.add(greenhouse.group);
+  const glassY = greenhouse.glassY;
+  const glassZ = greenhouse.glassZ;
 
   // Curved front & rear bumpers + chrome front grille slats
   const bumperGeo = new THREE.CapsuleGeometry(0.11, w * 0.88, 4, 10);
@@ -426,34 +616,20 @@ export function createVehicleMesh(
     exteriorGroup.add(ex);
   }
 
-  // Door handles & subtle side window panes for passenger cars / SUVs
+  // Chrome door handles for passenger cars & SUVs
   if (kind !== 'CITY_BUS' && kind !== 'CARGO_TRUCK' && kind !== 'FIRE_TRUCK') {
-    const sideGlassY = kind === 'POLICE_SUV' ? 1.44 : kind === 'RUNNER_COUPE' ? 1.13 : 1.22;
-    const sideGlassH = kind === 'POLICE_SUV' ? 0.50 : kind === 'RUNNER_COUPE' ? 0.30 : 0.38;
-    const sideGlassL = kind === 'RUNNER_COUPE' ? len * 0.38 : len * 0.48;
+    const handleY = kind === 'POLICE_SUV' ? 0.96 : kind === 'RUNNER_COUPE' ? 0.78 : 0.84;
     for (const sx of [-1, 1]) {
-      const sg = new THREE.Mesh(new THREE.PlaneGeometry(sideGlassL, sideGlassH), GLASS_MAT);
-      sg.rotation.y = sx * Math.PI * 0.5;
-      sg.position.set(sx * (w * 0.505), sideGlassY, -0.2);
-      exteriorGroup.add(sg);
-
       const handle = new THREE.Mesh(HANDLE_GEO, CHROME_MAT);
-      handle.position.set(sx * (w * 0.51), sideGlassY - 0.34, 0.05);
+      handle.position.set(sx * (w * 0.51), handleY, 0.05);
       exteriorGroup.add(handle);
     }
-
-    // Rear tinted window
-    const rearGlass = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.8, sideGlassH * 1.1), GLASS_MAT);
-    rearGlass.rotation.y = Math.PI;
-    rearGlass.rotation.x = 0.48;
-    rearGlass.position.set(0, sideGlassY - 0.04, -len * 0.30);
-    exteriorGroup.add(rearGlass);
   }
 
   // SUV roof rails
   if (kind === 'POLICE_SUV') {
-    for (const sx of [-w * 0.38, w * 0.38]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, len * 0.52), CHROME_MAT);
+    for (const sx of [-w * 0.36, w * 0.36]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, len * 0.48), CHROME_MAT);
       rail.position.set(sx, 1.94, -0.35);
       exteriorGroup.add(rail);
     }
@@ -481,24 +657,13 @@ export function createVehicleMesh(
   if (kind === 'CARGO_TRUCK') {
     const cargo = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.08, 2.5, len * 0.66),
-      new THREE.MeshStandardMaterial({ map: textures.truckLivery, roughness: 0.62, metalness: 0.18 })
+      new THREE.MeshStandardMaterial({ map: textures.truckLivery, roughness: 0.56, metalness: 0.22 })
     );
     cargo.position.set(0, 1.92, -len * 0.16);
     cargo.castShadow = true;
     cargo.receiveShadow = true;
     exteriorGroup.add(cargo);
   }
-
-  // Translucent Windshield
-  const glassY =
-    kind === 'CITY_BUS' ? 2.0 : kind === 'FIRE_TRUCK' || kind === 'CARGO_TRUCK' ? 1.88 : kind === 'POLICE_SUV' ? 1.46 : 1.18;
-  const glassZ =
-    kind === 'CITY_BUS' ? len * 0.502 : kind === 'FIRE_TRUCK' || kind === 'CARGO_TRUCK' ? len * 0.495 : len * 0.20;
-  const glassH = kind === 'CITY_BUS' ? 1.1 : kind === 'RUNNER_COUPE' ? 0.42 : 0.58;
-  const windshield = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.88, glassH), GLASS_MAT);
-  windshield.position.set(0, glassY, glassZ);
-  windshield.rotation.x = kind === 'CITY_BUS' ? -0.05 : -0.45;
-  exteriorGroup.add(windshield);
 
   // Side mirrors
   const mirrorGeo = new THREE.BoxGeometry(0.18, 0.12, 0.10);
@@ -695,12 +860,13 @@ export function createVehicleMesh(
 export function stepSimcadeVehicle(
   v: SimVehicle,
   dt: number,
-  throttle: number,
+  throttleInput: number,
   steer: number,
   handbrake: boolean,
   nitro: boolean,
   wetSurface: boolean,
-  colliders: WorldBoxCollider[]
+  colliders: WorldBoxCollider[],
+  brakeInput = 0
 ): { drifting: boolean; crashed: boolean; impactSpeed: number } {
   const fwdX = Math.sin(v.yaw);
   const fwdZ = Math.cos(v.yaw);
@@ -710,8 +876,8 @@ export function stepSimcadeVehicle(
   let vFwd = v.velX * fwdX + v.velZ * fwdZ;
   let vLat = v.velX * rightX + v.velZ * rightZ;
 
-  const baseGrip = wetSurface ? 5.6 : 9.6;
-  const grip = handbrake ? baseGrip * 0.24 : baseGrip;
+  const baseGrip = wetSurface ? 6.2 : 10.6;
+  const grip = handbrake ? baseGrip * 0.26 : baseGrip;
   const boost = nitro ? 1.48 : 1.0;
   const maxSpd =
     (v.kind === 'RUNNER_COUPE'
@@ -726,24 +892,57 @@ export function stepSimcadeVehicle(
       ? 24
       : 27) * boost;
 
+  const engineForce = (v.kind === 'RUNNER_COUPE' ? 28 : v.kind === 'POLICE_SUV' ? 22 : v.kind === 'CITY_BUS' ? 14 : 18) * boost;
   let accelSigned = 0;
-  if (handbrake) {
-    vFwd *= Math.max(0, 1 - 4.4 * dt);
-    accelSigned = -14 * Math.sign(vFwd || 1);
-  } else if (Math.abs(throttle) > 0.05) {
-    const force = (v.kind === 'RUNNER_COUPE' ? 30 : v.kind === 'POLICE_SUV' ? 23 : 17) * boost;
-    vFwd += throttle * force * dt;
-    accelSigned = throttle * force;
-  } else {
-    vFwd *= Math.max(0, 1 - 1.7 * dt);
-  }
-  vFwd = Math.max(-13, Math.min(maxSpd, vFwd));
 
-  const speedNorm = Math.min(1, Math.abs(vFwd) / 7.5);
+  if (handbrake) {
+    vFwd *= Math.max(0, 1 - 4.8 * dt);
+    accelSigned = -14 * Math.sign(vFwd || 1);
+  } else if (brakeInput > 0.05) {
+    if (vFwd > 0.8) {
+      // Progressive hydraulic service braking before engaging reverse!
+      const brakeDecel = 34 * brakeInput;
+      vFwd = Math.max(0, vFwd - brakeDecel * dt);
+      accelSigned = -brakeDecel;
+    } else {
+      // Smooth calibrated reverse gear
+      vFwd -= brakeInput * engineForce * 0.62 * dt;
+      accelSigned = -brakeInput * engineForce * 0.62;
+    }
+  } else if (throttleInput > 0.05) {
+    if (vFwd < -0.5) {
+      vFwd = Math.min(0, vFwd + 32 * throttleInput * dt);
+      accelSigned = 32 * throttleInput;
+    } else {
+      vFwd += throttleInput * engineForce * dt;
+      accelSigned = throttleInput * engineForce;
+    }
+  } else if (throttleInput < -0.05) {
+    // Backwards joystick/keyboard S fallback
+    if (vFwd > 0.8) {
+      vFwd = Math.max(0, vFwd - 30 * Math.abs(throttleInput) * dt);
+      accelSigned = -30 * Math.abs(throttleInput);
+    } else {
+      vFwd += throttleInput * engineForce * 0.62 * dt;
+      accelSigned = throttleInput * engineForce * 0.62;
+    }
+  } else {
+    // Natural rolling & aerodynamic coasting drag
+    vFwd *= Math.max(0, 1 - (1.45 + Math.abs(vFwd) * 0.018) * dt);
+  }
+  vFwd = Math.max(-12, Math.min(maxSpd, vFwd));
+
+  // Calibrated speed-sensitive Ackermann steering + fast self-centering when released
+  const absSpd = Math.abs(vFwd);
+  const lowSpdAuthority = Math.min(1, absSpd / 5.2);
+  const highSpdDamp = 1 / (1 + absSpd * 0.022);
   const dirSign = vFwd >= -0.2 ? 1 : -1;
-  const targetSteer = steer * 0.55;
-  v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * 11);
-  v.yaw += steer * (v.kind === 'CITY_BUS' ? 1.55 : 2.35) * dirSign * speedNorm * (handbrake ? 1.35 : 1) * dt;
+  const targetSteer = steer * 0.56 * highSpdDamp;
+  const steerLerp = Math.abs(steer) > 0.05 ? 9.5 : 13.5;
+  v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * steerLerp);
+
+  const yawScale = v.kind === 'CITY_BUS' ? 1.52 : v.kind === 'CARGO_TRUCK' || v.kind === 'FIRE_TRUCK' ? 1.78 : 2.38;
+  v.yaw += (v.steerAngle / 0.56) * yawScale * dirSign * lowSpdAuthority * (handbrake ? 1.38 : 1) * dt;
 
   const nFwdX = Math.sin(v.yaw);
   const nFwdZ = Math.cos(v.yaw);
@@ -795,7 +994,7 @@ export function stepSimcadeVehicle(
   v.z = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, nz));
 
   const targetPitch = Math.max(-0.08, Math.min(0.08, -accelSigned * 0.0028));
-  const targetRoll = Math.max(-0.12, Math.min(0.12, vLat * 0.014 + steer * speedNorm * 0.055));
+  const targetRoll = Math.max(-0.12, Math.min(0.12, vLat * 0.014 + steer * lowSpdAuthority * 0.055));
   v.pitch += (targetPitch - v.pitch) * Math.min(1, dt * 8);
   v.roll += (targetRoll - v.roll) * Math.min(1, dt * 9);
   const bumpTarget = crashed ? -0.09 : Math.sin(v.x * 0.8 + v.z * 0.8) * Math.min(0.03, Math.abs(vFwd) * 0.0012);

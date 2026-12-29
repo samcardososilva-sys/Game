@@ -32,6 +32,9 @@ import {
 export interface InputState {
   moveX: number;
   moveY: number;
+  throttle: number; // 0..1 dedicated gas pedal when driving
+  brake: number; // 0..1 dedicated brake/reverse pedal when driving
+  steer: number; // -1..1 dedicated left/right steering when driving
   sprintOrDrift: boolean;
   actionHeld: boolean;
 }
@@ -100,7 +103,7 @@ export class ProtocoloCinzaEngine {
     sfxVolume: 0.65,
     voiceVolume: 0.85,
     musicVolume: 0.65,
-    wsServerUrl: 'wss://echo.websocket.events',
+    wsServerUrl: '',
     gpsEnabled: true,
     minimapRotate: true,
   };
@@ -112,7 +115,15 @@ export class ProtocoloCinzaEngine {
   private isPaused = false;
   private lastMissionId: number | null = null;
 
-  private input: InputState = { moveX: 0, moveY: 0, sprintOrDrift: false, actionHeld: false };
+  private input: InputState = {
+    moveX: 0,
+    moveY: 0,
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    sprintOrDrift: false,
+    actionHeld: false,
+  };
   private cameraYawOffset = 0;
   private cameraPitchOffset = 0.14;
   private smoothCamYaw = 0.35;
@@ -701,7 +712,15 @@ export class ProtocoloCinzaEngine {
     if (this.inMenu) return;
     this.isPaused = !this.isPaused;
     if (this.isPaused) {
-      this.input = { moveX: 0, moveY: 0, sprintOrDrift: false, actionHeld: false };
+      this.input = {
+        moveX: 0,
+        moveY: 0,
+        throttle: 0,
+        brake: 0,
+        steer: 0,
+        sprintOrDrift: false,
+        actionHeld: false,
+      };
     }
     this.emitHud();
   }
@@ -716,7 +735,15 @@ export class ProtocoloCinzaEngine {
     this.activeVehicle = null;
     this.damageFlash = 0;
     this.hero.root.visible = true;
-    this.input = { moveX: 0, moveY: 0, sprintOrDrift: false, actionHeld: false };
+    this.input = {
+      moveX: 0,
+      moveY: 0,
+      throttle: 0,
+      brake: 0,
+      steer: 0,
+      sprintOrDrift: false,
+      actionHeld: false,
+    };
     this.emitHud();
   }
 
@@ -1025,15 +1052,22 @@ export class ProtocoloCinzaEngine {
         if (nitroActive) this.nitroOrWater = Math.max(0, this.nitroOrWater - 28 * dt);
         else this.nitroOrWater = Math.min(100, this.nitroOrWater + 10 * dt);
 
+        // Combine dedicated gas/brake/steer pedals with keyboard/joystick fallback cleanly
+        const gasVal = this.input.throttle > 0.01 ? this.input.throttle : this.input.moveY;
+        const brakeVal = this.input.brake;
+        const steerVal =
+          Math.abs(this.input.steer) > 0.01 ? -this.input.steer : -this.input.moveX;
+
         const res = stepSimcadeVehicle(
           v,
           dt,
-          this.input.moveY,
-          -this.input.moveX,
+          gasVal,
+          steerVal,
           this.input.sprintOrDrift,
           nitroActive,
           this.timeOfDay === 'NOITE' || this.city.isWetSurface(v.x, v.z),
-          this.city.colliders
+          this.city.colliders,
+          brakeVal
         );
         this.lastIsDrifting = res.drifting;
         if (res.crashed) {
@@ -1063,22 +1097,25 @@ export class ProtocoloCinzaEngine {
           }
         }
       } else {
-        // On-foot movement relative to auto-following camera yaw + solid collisions!
-        const mag = Math.hypot(this.input.moveX, this.input.moveY);
-        const sprinting = this.input.sprintOrDrift && mag > 0.15;
-        const speed = mag > 0.08 ? (sprinting ? 9.6 : 5.2) * Math.min(1, mag) : 0;
+        // Vehicle-style heading steering on foot! Left/Right turns playerYaw; Up walks forward; Down steps back!
+        const turnInput = Math.abs(this.input.moveX) > 0.08 ? this.input.moveX : 0;
+        const moveInput = Math.abs(this.input.moveY) > 0.08 ? this.input.moveY : 0;
+
+        if (turnInput !== 0) {
+          const turnRate = 2.65;
+          this.playerYaw -= turnInput * turnRate * dt;
+        }
+
+        const mag = Math.abs(moveInput);
+        const sprinting = this.input.sprintOrDrift && moveInput > 0.15;
+        const speed = mag > 0.08 ? (sprinting ? 9.6 : moveInput < 0 ? 3.8 : 5.4) * Math.min(1, mag) : 0;
 
         if (mag > 0.08) {
-          const baseYaw = this.cameraMode === 'COCKPIT' ? this.playerYaw + this.cameraYawOffset : this.smoothCamYaw;
-          const camFwdX = Math.sin(baseYaw);
-          const camFwdZ = Math.cos(baseYaw);
-          const camRightX = -camFwdZ;
-          const camRightZ = camFwdX;
-          const wx = camFwdX * this.input.moveY + camRightX * this.input.moveX;
-          const wz = camFwdZ * this.input.moveY + camRightZ * this.input.moveX;
-          const wl = Math.hypot(wx, wz) || 1;
-          let nx = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, this.playerX + (wx / wl) * speed * dt));
-          let nz = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, this.playerZ + (wz / wl) * speed * dt));
+          const fwdX = Math.sin(this.playerYaw);
+          const fwdZ = Math.cos(this.playerYaw);
+          const dir = moveInput >= 0 ? 1 : -1;
+          let nx = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, this.playerX + fwdX * dir * speed * dt));
+          let nz = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, this.playerZ + fwdZ * dir * speed * dt));
 
           // Solid push-out against buildings, poles, trees & containers
           const pRad = 0.48;
@@ -1116,19 +1153,13 @@ export class ProtocoloCinzaEngine {
           }
           this.playerX = nx;
           this.playerZ = nz;
-
-          const targetYaw = Math.atan2(wx, wz);
-          let diff = targetYaw - this.playerYaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          this.playerYaw += diff * Math.min(1, dt * 11);
         }
 
         this.playerSpeed = speed;
         if (this.animLockTimer <= 0) {
           this.animState = this.input.actionHeld
             ? 'ATTACK'
-            : mag > 0.12
+            : mag > 0.1
             ? sprinting
               ? 'RUN'
               : 'WALK'
@@ -1645,10 +1676,10 @@ export class ProtocoloCinzaEngine {
     const followRate = this.cameraManualActive
       ? 12.0
       : inCar
-      ? 5.8
-      : this.playerSpeed > 0.4
-      ? 3.2
-      : 1.6;
+      ? 6.6
+      : this.playerSpeed > 0.25 || Math.abs(this.input.moveX) > 0.1
+      ? 7.8
+      : 4.4;
     this.smoothCamYaw += yawDiff * Math.min(1, dt * followRate);
 
     const yaw = this.smoothCamYaw;

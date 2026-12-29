@@ -206,7 +206,7 @@ export const App: React.FC = () => {
     sfxVolume: 0.65,
     voiceVolume: 0.85,
     musicVolume: 0.65,
-    wsServerUrl: 'wss://echo.websocket.events',
+    wsServerUrl: '',
     gpsEnabled: true,
     minimapRotate: true,
   });
@@ -231,11 +231,32 @@ export const App: React.FC = () => {
   const [waitingApproval, setWaitingApproval] = useState(false);
   const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
 
+  const [initialRoomCode, setInitialRoomCode] = useState<string | undefined>(undefined);
+  const [steerUi, setSteerUi] = useState<number>(0);
+  const [gasPressed, setGasPressed] = useState(false);
+  const [brakePressed, setBrakePressed] = useState(false);
+
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const joyPointerId = useRef<number | null>(null);
   const joyCenter = useRef({ x: 0, y: 0 });
   const camPointerId = useRef<number | null>(null);
   const camLastPos = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const r = params.get('room');
+      const m = params.get('mode');
+      if (r) {
+        const clean = r.trim().toUpperCase();
+        setInitialRoomCode(clean);
+        if (m === 'ONLINE') setMenuTab('ONLINE');
+        else if (m === 'LAN') setMenuTab('LAN');
+      }
+    } catch {
+      // noop
+    }
+  }, []);
 
   useEffect(() => {
     const canvas = glCanvasRef.current;
@@ -496,6 +517,16 @@ export const App: React.FC = () => {
             const text = engineRef.current?.network.getInviteText() || hud.roomLabel;
             return copyTextReliably(text);
           }}
+          onGenerateP2PCode={async (code, mode) => {
+            if (!engineRef.current) return { ok: false, code: '', message: 'Motor ainda inicializando.' };
+            return engineRef.current.network.generateManualOfferCode(code, mode);
+          }}
+          onAcceptP2PCode={async (code) => {
+            if (!engineRef.current) return { ok: false, message: 'Motor ainda inicializando.' };
+            return engineRef.current.network.acceptManualSignalCode(code);
+          }}
+          onCopyText={copyTextReliably}
+          initialRoomCode={initialRoomCode}
           onReconnectNetwork={() => engineRef.current?.network.reconnect()}
           onDisconnectNetwork={() => engineRef.current?.network.disconnect()}
           onApproveJoin={(id) => engineRef.current?.network.approveJoinRequest(id)}
@@ -681,22 +712,72 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Bottom-Left: Analog Joystick + Rotating Circular Radar Minimap with toggle */}
+          {/* Bottom-Left: Steering Controls (when driving) OR Heading Joystick (on foot) + Rotating Radar Minimap */}
           <div className="hud-bottom-left">
-            <div
-              className="joystick-base"
-              onPointerDown={onJoyDown}
-              onPointerMove={onJoyMove}
-              onPointerUp={onJoyUp}
-              onPointerCancel={onJoyUp}
-            >
+            {hud.inVehicle ? (
+              <div className="drive-steer-pad">
+                <button
+                  className={`drive-steer-btn ${steerUi < -0.1 ? 'active' : ''}`}
+                  aria-label="Virar à esquerda"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setSteerUi(-1);
+                    engineRef.current?.setInput({ steer: -1 });
+                  }}
+                  onPointerUp={() => {
+                    setSteerUi(0);
+                    engineRef.current?.setInput({ steer: 0 });
+                  }}
+                  onPointerCancel={() => {
+                    setSteerUi(0);
+                    engineRef.current?.setInput({ steer: 0 });
+                  }}
+                >
+                  ◀
+                </button>
+                <div
+                  className="mini-wheel-indicator"
+                  style={{ transform: `rotate(${steerUi * 42}deg)` }}
+                  aria-hidden="true"
+                >
+                  ◉
+                </div>
+                <button
+                  className={`drive-steer-btn ${steerUi > 0.1 ? 'active' : ''}`}
+                  aria-label="Virar à direita"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setSteerUi(1);
+                    engineRef.current?.setInput({ steer: 1 });
+                  }}
+                  onPointerUp={() => {
+                    setSteerUi(0);
+                    engineRef.current?.setInput({ steer: 0 });
+                  }}
+                  onPointerCancel={() => {
+                    setSteerUi(0);
+                    engineRef.current?.setInput({ steer: 0 });
+                  }}
+                >
+                  ▶
+                </button>
+              </div>
+            ) : (
               <div
-                className="joystick-knob"
-                style={{
-                  transform: `translate(calc(-50% + ${knobOffset.x}px), calc(-50% + ${knobOffset.y}px))`,
-                }}
-              />
-            </div>
+                className="joystick-base"
+                onPointerDown={onJoyDown}
+                onPointerMove={onJoyMove}
+                onPointerUp={onJoyUp}
+                onPointerCancel={onJoyUp}
+              >
+                <div
+                  className="joystick-knob"
+                  style={{
+                    transform: `translate(calc(-50% + ${knobOffset.x}px), calc(-50% + ${knobOffset.y}px))`,
+                  }}
+                />
+              </div>
+            )}
             <div className="minimap-col">
               <div className="minimap-wrap">
                 <canvas ref={minimapRef} width={84} height={84} />
@@ -735,57 +816,145 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            <div className="action-grid">
-              <button
-                className={`act-btn ${hud.pttActive ? 'danger' : ''}`}
-                onPointerDown={() => engineRef.current?.setPttActive(true)}
-                onPointerUp={() => engineRef.current?.setPttActive(false)}
-                onPointerCancel={() => engineRef.current?.setPttActive(false)}
-              >
-                <span>🎙</span>
-                <span>{hud.pttActive ? 'NO AR' : 'PTT'}</span>
-              </button>
+            {hud.inVehicle ? (
+              <div className="drive-pedal-cluster">
+                <div className="drive-aux-row">
+                  <button
+                    className={`act-btn ${hud.sirenOn ? 'danger' : ''}`}
+                    onClick={() => engineRef.current?.toggleSiren()}
+                  >
+                    <span>🚨</span>
+                    <span>{hud.sirenOn ? 'ON' : 'SIRENE'}</span>
+                  </button>
+                  <button
+                    className="act-btn active"
+                    onClick={() => {
+                      setSteerUi(0);
+                      setGasPressed(false);
+                      setBrakePressed(false);
+                      engineRef.current?.setInput({ throttle: 0, brake: 0, steer: 0 });
+                      engineRef.current?.toggleEnterExitVehicle();
+                    }}
+                  >
+                    <span>🚶</span>
+                    <span>SAIR</span>
+                  </button>
+                  <button
+                    className="act-btn"
+                    onPointerDown={() => engineRef.current?.setInput({ sprintOrDrift: true })}
+                    onPointerUp={() => engineRef.current?.setInput({ sprintOrDrift: false })}
+                    onPointerCancel={() => engineRef.current?.setInput({ sprintOrDrift: false })}
+                  >
+                    <span>🛞</span>
+                    <span>DRIFT</span>
+                  </button>
+                  <button
+                    className="act-btn primary"
+                    onPointerDown={() => {
+                      engineRef.current?.setInput({ actionHeld: true });
+                      engineRef.current?.triggerAttackOrAction();
+                    }}
+                    onPointerUp={() => engineRef.current?.setInput({ actionHeld: false })}
+                    onPointerCancel={() => engineRef.current?.setInput({ actionHeld: false })}
+                  >
+                    <span>🔥</span>
+                    <span>{actionLabel}</span>
+                  </button>
+                </div>
+                <div className="drive-pedal-row">
+                  <button
+                    className={`pedal-btn brake ${brakePressed ? 'pressed' : ''}`}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setBrakePressed(true);
+                      engineRef.current?.setInput({ brake: 1 });
+                    }}
+                    onPointerUp={() => {
+                      setBrakePressed(false);
+                      engineRef.current?.setInput({ brake: 0 });
+                    }}
+                    onPointerCancel={() => {
+                      setBrakePressed(false);
+                      engineRef.current?.setInput({ brake: 0 });
+                    }}
+                  >
+                    <span className="pedal-icon">▼</span>
+                    <span>FREIO / RÉ</span>
+                  </button>
+                  <button
+                    className={`pedal-btn gas ${gasPressed ? 'pressed' : ''}`}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setGasPressed(true);
+                      engineRef.current?.setInput({ throttle: 1 });
+                    }}
+                    onPointerUp={() => {
+                      setGasPressed(false);
+                      engineRef.current?.setInput({ throttle: 0 });
+                    }}
+                    onPointerCancel={() => {
+                      setGasPressed(false);
+                      engineRef.current?.setInput({ throttle: 0 });
+                    }}
+                  >
+                    <span className="pedal-icon">▲</span>
+                    <span>ACELERAR</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="action-grid">
+                <button
+                  className={`act-btn ${hud.pttActive ? 'danger' : ''}`}
+                  onPointerDown={() => engineRef.current?.setPttActive(true)}
+                  onPointerUp={() => engineRef.current?.setPttActive(false)}
+                  onPointerCancel={() => engineRef.current?.setPttActive(false)}
+                >
+                  <span>🎙</span>
+                  <span>{hud.pttActive ? 'NO AR' : 'PTT'}</span>
+                </button>
 
-              <button
-                className={`act-btn ${hud.sirenOn ? 'danger' : ''}`}
-                onClick={() => engineRef.current?.toggleSiren()}
-              >
-                <span>🚨</span>
-                <span>{hud.sirenOn ? 'ON' : 'SIRENE'}</span>
-              </button>
+                <button
+                  className={`act-btn ${hud.sirenOn ? 'danger' : ''}`}
+                  onClick={() => engineRef.current?.toggleSiren()}
+                >
+                  <span>🚨</span>
+                  <span>{hud.sirenOn ? 'ON' : 'SIRENE'}</span>
+                </button>
 
-              <button
-                className={`act-btn ${hud.inVehicle || hud.nearVehicleLabel ? 'active' : ''}`}
-                onClick={() => engineRef.current?.toggleEnterExitVehicle()}
-              >
-                <span>{hud.inVehicle ? '🚶' : '🚗'}</span>
-                <span>{hud.inVehicle ? 'SAIR' : hud.nearVehicleLabel ? 'ROUBAR' : 'ENTRAR'}</span>
-              </button>
+                <button
+                  className={`act-btn ${hud.nearVehicleLabel ? 'active' : ''}`}
+                  onClick={() => engineRef.current?.toggleEnterExitVehicle()}
+                >
+                  <span>🚗</span>
+                  <span>{hud.nearVehicleLabel ? 'ROUBAR' : 'ENTRAR'}</span>
+                </button>
 
-              <button
-                className="act-btn"
-                onPointerDown={() => engineRef.current?.setInput({ sprintOrDrift: true })}
-                onPointerUp={() => engineRef.current?.setInput({ sprintOrDrift: false })}
-                onPointerCancel={() => engineRef.current?.setInput({ sprintOrDrift: false })}
-              >
-                <span>{hud.inVehicle ? '🛞' : '⚡'}</span>
-                <span>{hud.inVehicle ? 'DRIFT' : 'CORRER'}</span>
-              </button>
+                <button
+                  className="act-btn"
+                  onPointerDown={() => engineRef.current?.setInput({ sprintOrDrift: true })}
+                  onPointerUp={() => engineRef.current?.setInput({ sprintOrDrift: false })}
+                  onPointerCancel={() => engineRef.current?.setInput({ sprintOrDrift: false })}
+                >
+                  <span>⚡</span>
+                  <span>CORRER</span>
+                </button>
 
-              <button
-                className="act-btn primary"
-                style={{ gridColumn: 'span 2' }}
-                onPointerDown={() => {
-                  engineRef.current?.setInput({ actionHeld: true });
-                  engineRef.current?.triggerAttackOrAction();
-                }}
-                onPointerUp={() => engineRef.current?.setInput({ actionHeld: false })}
-                onPointerCancel={() => engineRef.current?.setInput({ actionHeld: false })}
-              >
-                <span>{hud.inVehicle ? '🔥' : '👊'}</span>
-                <span>{actionLabel}</span>
-              </button>
-            </div>
+                <button
+                  className="act-btn primary"
+                  style={{ gridColumn: 'span 2' }}
+                  onPointerDown={() => {
+                    engineRef.current?.setInput({ actionHeld: true });
+                    engineRef.current?.triggerAttackOrAction();
+                  }}
+                  onPointerUp={() => engineRef.current?.setInput({ actionHeld: false })}
+                  onPointerCancel={() => engineRef.current?.setInput({ actionHeld: false })}
+                >
+                  <span>👊</span>
+                  <span>{actionLabel}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
