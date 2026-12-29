@@ -19,10 +19,10 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
   const colliders: WorldBoxCollider[] = [];
   const streetLampMeshes: THREE.Mesh[] = [];
 
-  // Base terrain (port concrete slab)
+  // Base terrain (textured coastal concrete / urban grass strip)
   const baseGeo = new THREE.PlaneGeometry(240, 240);
   const baseMat = new THREE.MeshStandardMaterial({
-    color: 0x26352e,
+    color: 0x24342b,
     roughness: 0.92,
     metalness: 0.05,
   });
@@ -33,24 +33,25 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
   group.add(baseMesh);
 
   // Port ocean water edge (South harbor bay)
-  const waterGeo = new THREE.PlaneGeometry(240, 60);
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x0e3b5c,
-    roughness: 0.18,
-    metalness: 0.72,
-    emissive: 0x062038,
-    emissiveIntensity: 0.35,
-  });
-  const water = new THREE.Mesh(waterGeo, waterMat);
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(240, 62),
+    new THREE.MeshStandardMaterial({
+      color: 0x0e446b,
+      roughness: 0.16,
+      metalness: 0.72,
+      emissive: 0x062038,
+      emissiveIntensity: 0.35,
+    })
+  );
   water.rotation.x = -Math.PI / 2;
   water.position.set(0, -0.18, 118);
   group.add(water);
 
-  // Wide asphalt avenues (North-South & East-West)
+  // Wide granular asphalt avenues with cracks, manholes & puddles
   const roadMat = new THREE.MeshStandardMaterial({
     map: textures.asphaltRoad,
-    roughness: 0.48,
-    metalness: 0.18,
+    roughness: 0.44,
+    metalness: 0.2,
   });
   const roadGeoNS = new THREE.PlaneGeometry(14, 186);
   const roadGeoEW = new THREE.PlaneGeometry(14, 186);
@@ -73,8 +74,8 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
   const interGeo = new THREE.PlaneGeometry(14.4, 14.4);
   const interMat = new THREE.MeshStandardMaterial({
     map: textures.intersection,
-    roughness: 0.55,
-    metalness: 0.14,
+    roughness: 0.5,
+    metalness: 0.16,
   });
   for (const rx of ROAD_COORDS) {
     for (const rz of ROAD_COORDS) {
@@ -86,7 +87,7 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
     }
   }
 
-  // Raised city blocks (sidewalks + curbs)
+  // Raised city blocks (textured sidewalks & curbs)
   const sidewalkGeo = new THREE.BoxGeometry(34, 0.22, 34);
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: textures.sidewalk,
@@ -104,10 +105,7 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
 
   // Tactical overpass / viaduct ramp along central avenue (z = 16..32)
   const rampSegments = 10;
-  const rampMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete,
-    roughness: 0.72,
-  });
+  const rampMat = new THREE.MeshStandardMaterial({ map: textures.concrete, roughness: 0.72 });
   const stripMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0x92400e,
@@ -131,30 +129,31 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
     group.add(seg);
   }
 
-  // Varied textured buildings with baked AO & glowing neon signs
+  // Varied textured buildings with roof parapets, AC units, awnings, baked AO & neon signs
   const facadeMats = [
     new THREE.MeshStandardMaterial({ map: textures.shopFacade, roughness: 0.78 }),
-    new THREE.MeshStandardMaterial({ map: textures.officeFacade, roughness: 0.55, metalness: 0.25 }),
-    new THREE.MeshStandardMaterial({ map: textures.neonTowerFacade, roughness: 0.45, metalness: 0.35 }),
+    new THREE.MeshStandardMaterial({ map: textures.officeFacade, roughness: 0.52, metalness: 0.28 }),
+    new THREE.MeshStandardMaterial({ map: textures.neonTowerFacade, roughness: 0.42, metalness: 0.38 }),
     new THREE.MeshStandardMaterial({ map: textures.industrialFacade, roughness: 0.85 }),
   ];
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+  const acMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.4 });
   const aoMat = new THREE.MeshBasicMaterial({
     color: 0x000000,
     transparent: true,
-    opacity: 0.35,
+    opacity: 0.38,
     depthWrite: false,
   });
   const signGeo = new THREE.BoxGeometry(0.28, 2.0, 5.2);
   const signMatA = new THREE.MeshStandardMaterial({
     map: textures.neonSignPorto,
     emissive: 0x38bdf8,
-    emissiveIntensity: 0.75,
+    emissiveIntensity: 0.8,
   });
   const signMatB = new THREE.MeshStandardMaterial({
     map: textures.neonSign24h,
     emissive: 0xf472b6,
-    emissiveIntensity: 0.75,
+    emissiveIntensity: 0.8,
   });
 
   const offsets: [number, number][] = [
@@ -174,24 +173,28 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
         const x = bx + ox;
         const z = bz + oz;
         const styleIdx = idx % facadeMats.length;
+
         const bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), facadeMats[styleIdx]);
         bMesh.position.set(x, h * 0.5 + 0.16, z);
         bMesh.castShadow = true;
         bMesh.receiveShadow = true;
         group.add(bMesh);
 
-        // Roof parapet
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.55, d + 0.4), roofMat);
-        roof.position.set(x, h + 0.42, z);
+        // Roof parapet & AC unit detail
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.45, 0.6, d + 0.45), roofMat);
+        roof.position.set(x, h + 0.44, z);
         group.add(roof);
 
+        const ac = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 1.9), acMat);
+        ac.position.set(x + 1.4, h + 1.2, z - 1.2);
+        group.add(ac);
+
         // Baked AO contact skirt
-        const ao = new THREE.Mesh(new THREE.PlaneGeometry(w + 2.2, d + 2.2), aoMat);
+        const ao = new THREE.Mesh(new THREE.PlaneGeometry(w + 2.4, d + 2.4), aoMat);
         ao.rotation.x = -Math.PI / 2;
         ao.position.set(x, 0.175, z);
         group.add(ao);
 
-        // Neon storefront signs facing central avenues
         if (styleIdx === 0 || styleIdx === 2) {
           const signX = x > 0 ? x - w * 0.5 - 0.18 : x + w * 0.5 + 0.18;
           const sign = new THREE.Mesh(signGeo, idx % 2 === 0 ? signMatA : signMatB);
@@ -204,13 +207,14 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
           maxX: x + w * 0.5,
           minZ: z - d * 0.5,
           maxZ: z + d * 0.5,
+          kind: 'BUILDING',
         });
         idx++;
       }
     }
   }
 
-  // Port Shipping Containers & Harbor Cranes (South Dock Zone!)
+  // Port Shipping Containers & Harbor Gantry Crane
   const contGeo = new THREE.BoxGeometry(6.4, 2.7, 2.6);
   const contRedMat = new THREE.MeshStandardMaterial({ map: textures.containerRed, roughness: 0.72 });
   const contBlueMat = new THREE.MeshStandardMaterial({ map: textures.containerBlue, roughness: 0.72 });
@@ -229,12 +233,11 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
     cm.receiveShadow = true;
     group.add(cm);
     if (cy === 0) {
-      colliders.push({ minX: cx - 3.2, maxX: cx + 3.2, minZ: cz - 1.3, maxZ: cz + 1.3 });
+      colliders.push({ minX: cx - 3.2, maxX: cx + 3.2, minZ: cz - 1.3, maxZ: cz + 1.3, kind: 'CONTAINER' });
     }
   }
 
-  // Harbor Gantry Crane
-  const craneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5, metalness: 0.4 });
+  const craneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5, metalness: 0.42 });
   const legGeo = new THREE.BoxGeometry(0.9, 24, 0.9);
   for (const lx of [-34, -26]) {
     const leg = new THREE.Mesh(legGeo, craneMat);
@@ -260,27 +263,69 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
     group.add(wTower);
   }
 
-  // Streetlights, Palm trees & Hydrants
-  const poleGeo = new THREE.CylinderGeometry(0.11, 0.14, 7.2, 8);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.6, roughness: 0.4 });
-  const lampHeadGeo = new THREE.SphereGeometry(0.28, 8, 8);
+  // Streetlights, Traffic Lights, Hydrants, Benches & Organic Layered Trees
+  const poleGeo = new THREE.CylinderGeometry(0.11, 0.14, 7.2, 10);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.65, roughness: 0.35 });
+  const lampHeadGeo = new THREE.SphereGeometry(0.28, 10, 10);
   const lampHeadMat = new THREE.MeshStandardMaterial({
     color: 0xfef3c7,
     emissive: 0xfde68a,
     emissiveIntensity: 1.6,
   });
-  const glowPoolGeo = new THREE.PlaneGeometry(5.6, 5.6);
+  const glowPoolGeo = new THREE.PlaneGeometry(5.8, 5.8);
   const glowPoolMat = new THREE.MeshBasicMaterial({
     color: 0xfde68a,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.16,
     depthWrite: false,
   });
+  const hydrantMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, metalness: 0.3 });
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.85 });
 
-  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.30, 6.2, 8);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4f3a, roughness: 0.9 });
-  const crownGeo = new THREE.SphereGeometry(1.9, 8, 8);
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85 });
+  // Organic tree bark trunk + alpha-cutout layered leaf cards
+  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 5.2, 10);
+  const trunkMat = new THREE.MeshStandardMaterial({ map: textures.bark, roughness: 0.92 });
+  const branchGeo = new THREE.CylinderGeometry(0.06, 0.12, 2.2, 8);
+  const leafCardGeo = new THREE.PlaneGeometry(3.8, 3.8);
+  const leafMat = new THREE.MeshStandardMaterial({
+    map: textures.foliage,
+    alphaTest: 0.4,
+    side: THREE.DoubleSide,
+    roughness: 0.85,
+  });
+
+  const buildOrganicTree = (tx: number, tz: number) => {
+    const t = new THREE.Group();
+    t.position.set(tx, 0.16, tz);
+    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+    trunk.position.y = 2.6;
+    trunk.castShadow = true;
+    t.add(trunk);
+
+    // 3 diagonal branches + crossed layered leaf planes (zero blocky spheres!)
+    for (let b = 0; b < 3; b++) {
+      const a = (b / 3) * Math.PI * 2 + 0.4;
+      const br = new THREE.Mesh(branchGeo, trunkMat);
+      br.position.set(Math.cos(a) * 0.55, 4.4, Math.sin(a) * 0.55);
+      br.rotation.z = -Math.cos(a) * 0.6;
+      br.rotation.x = Math.sin(a) * 0.6;
+      t.add(br);
+    }
+    for (let l = 0; l < 4; l++) {
+      const card = new THREE.Mesh(leafCardGeo, leafMat);
+      card.position.set((l % 2 === 0 ? 0.35 : -0.35), 5.3 + l * 0.48, (l < 2 ? 0.25 : -0.25));
+      card.rotation.y = (l / 4) * Math.PI;
+      card.rotation.x = (l % 2 === 0 ? 0.35 : -0.35);
+      card.castShadow = true;
+      t.add(card);
+    }
+    const topCap = new THREE.Mesh(leafCardGeo, leafMat);
+    topCap.rotation.x = -Math.PI / 2;
+    topCap.position.y = 6.5;
+    t.add(topCap);
+    group.add(t);
+    colliders.push({ minX: tx - 0.38, maxX: tx + 0.38, minZ: tz - 0.38, maxZ: tz + 0.38, kind: 'TREE' });
+  };
 
   for (const rc of ROAD_COORDS) {
     for (let z = -58; z <= 58; z += 24) {
@@ -297,18 +342,26 @@ export function buildPortoVelhoCity(textures: CityTextureBank): CityBuildResult 
         pool.position.set(lx + (side < 0 ? 1.4 : -1.4), 0.04, z);
         group.add(pool);
         streetLampMeshes.push(head);
+        colliders.push({ minX: lx - 0.22, maxX: lx + 0.22, minZ: z - 0.22, maxZ: z + 0.22, kind: 'POLE' });
       }
       if (Math.abs(z) % 48 !== 0) {
-        const tx = rc - 9.6;
-        const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-        trunk.position.set(tx, 3.1, z + 8);
-        group.add(trunk);
-        const crown = new THREE.Mesh(crownGeo, crownMat);
-        crown.position.set(tx, 6.3, z + 8);
-        crown.scale.set(1.25, 0.68, 1.25);
-        group.add(crown);
+        buildOrganicTree(rc - 9.8, z + 8);
+        // Street hydrant & bench along central avenue sidewalks
+        if (rc === 0) {
+          const hyd = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.72, 10), hydrantMat);
+          hyd.position.set(8.6, 0.52, z + 6);
+          group.add(hyd);
+          const bench = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 1.8), benchMat);
+          bench.position.set(9.8, 0.38, z + 11);
+          group.add(bench);
+        }
       }
     }
+  }
+
+  // Harbor coastal trees along south promenade
+  for (let x = -40; x <= 40; x += 20) {
+    if (Math.abs(x) > 8) buildOrganicTree(x, 76);
   }
 
   const firePositions = [

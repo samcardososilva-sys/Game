@@ -1,41 +1,67 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ProtocoloCinzaEngine } from './game/Scene3D';
+import { MenuSystem } from './components/MenuSystem';
 import {
-  GameMode,
-  GraphicsQuality,
+  CameraMode,
+  GameSettings,
   HudTelemetry,
+  JoinRequest,
+  MenuTab,
+  MusicState,
+  OnlineRoomInfo,
   OperatorClass,
   TimeOfDay,
 } from './game/types';
 
 const INITIAL_HUD: HudTelemetry = {
-  inLobby: true,
+  inMenu: true,
   fps: 60,
-  timerText: '05:00',
+  timerText: 'LIVRE',
   policeScore: 120,
   fireScore: 90,
   syndicateScore: 75,
   pingMs: 14,
+  networkMode: 'OFFLINE',
+  roomLabel: 'PV-7777',
   playersOnline: 4,
-  radioChannel: 'CH-01 BMB',
+  radioChannel: 'ESQUADRA',
   pttActive: false,
   gpsLabel: 'PORTO SUL • LOCAL',
   bodycamOn: false,
+  cameraMode: 'TPS_CLOSE',
+  timeOfDay: 'NOITE',
+  operatorClass: 'BOMBEIRO',
   inVehicle: false,
+  activeVehicleLabel: null,
+  activeVehicleKind: null,
   nearVehicleLabel: null,
   nearFire: false,
   speedKmh: 0,
+  rpmRatio: 0,
   nitroOrWater: 100,
   integrity: 100,
+  hp: 100,
   sirenOn: false,
   isDrifting: false,
   animState: 'IDLE',
-  playerX: -3.8,
-  playerZ: 6.0,
-  playerYaw: Math.PI,
+  playerX: -0.85,
+  playerZ: 2.0,
+  playerYaw: 0.35,
   activeObjective: 'Apague os focos no Porto',
+  missionLabel: 'Modo Livre',
+  missionProgressText: '0/120',
+  missionRewardCredits: 0,
+  missionBanner: null,
+  credits: 500,
   blips: [],
   firesActive: 3,
+};
+
+const CAMERA_LABELS: Record<CameraMode, string> = {
+  COCKPIT: '1ª PESSOA',
+  TPS_CLOSE: 'OMBRO GTA',
+  TPS_FAR: 'CHASE CAM',
+  CINEMATIC: 'CINEMA',
 };
 
 function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
@@ -45,13 +71,12 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
   const h = canvas.height;
   const cx = w / 2;
   const cy = h / 2;
-  const scale = 0.72; // px per world meter
+  const scale = 0.72;
 
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#09111f';
   ctx.fillRect(0, 0, w, h);
 
-  // World roads (-48, 0, 48)
   ctx.strokeStyle = '#334155';
   ctx.lineWidth = 5;
   for (const r of [-48, 0, 48]) {
@@ -68,14 +93,12 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
     ctx.stroke();
   }
 
-  // Harbor sea border south (z > 88)
   const seaY = cy + (88 - hud.playerZ) * scale;
   if (seaY < h) {
     ctx.fillStyle = '#0c4a6e';
     ctx.fillRect(0, seaY, w, h - seaY);
   }
 
-  // Blips (fires, vehicles, LAN peers, objective)
   for (const b of hud.blips) {
     const bx = cx + (b.x - hud.playerX) * scale;
     const bz = cy + (b.z - hud.playerZ) * scale;
@@ -86,7 +109,6 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
     ctx.fill();
   }
 
-  // Player directional heading arrow
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(hud.playerYaw);
@@ -104,40 +126,77 @@ export const App: React.FC = () => {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hudFolderInputRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<ProtocoloCinzaEngine | null>(null);
 
   const [hud, setHud] = useState<HudTelemetry>(INITIAL_HUD);
+  const [menuTab, setMenuTab] = useState<MenuTab>('HOME');
   const [selectedClass, setSelectedClass] = useState<OperatorClass>('BOMBEIRO');
-  const [selectedMode, setSelectedMode] = useState<GameMode>('PVPVE');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('NOITE');
-  const [quality, setQuality] = useState<GraphicsQuality>('MEDIO');
-  const [roomCode, setRoomCode] = useState('PV-7777');
+  const [settings, setSettings] = useState<GameSettings>({
+    quality: 'MEDIO',
+    fpsCap: 60,
+    cameraSensitivity: 1.0,
+    hudScale: 1.0,
+    sfxVolume: 0.65,
+    voiceVolume: 0.85,
+    musicVolume: 0.65,
+    wsServerUrl: 'wss://echo.websocket.events',
+    gpsEnabled: true,
+  });
+  const [musicDrawerOpen, setMusicDrawerOpen] = useState(false);
+  const [musicState, setMusicState] = useState<MusicState>({
+    tracksCount: 0,
+    currentIndex: 0,
+    currentTitle: 'Nenhuma faixa carregada',
+    isPlaying: false,
+    volume: 0.65,
+    muted: false,
+    broadcasting: false,
+    folderName: 'Nenhuma pasta selecionada',
+  });
+  const [onlineRooms, setOnlineRooms] = useState<OnlineRoomInfo[]>([]);
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
+  const [waitingApproval, setWaitingApproval] = useState(false);
+  const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
 
-  // Joystick visual knob offset
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const joyPointerId = useRef<number | null>(null);
   const joyCenter = useRef({ x: 0, y: 0 });
   const camPointerId = useRef<number | null>(null);
-  const camLastX = useRef(0);
+  const camLastPos = useRef({ x: 0, y: 0 });
 
-  // Initialize Three.js 3D Engine once
   useEffect(() => {
     const canvas = glCanvasRef.current;
     if (!canvas) return;
     const engine = new ProtocoloCinzaEngine(canvas, (nextHud) => {
       setHud(nextHud);
-      if (minimapRef.current && !nextHud.inLobby) {
+      if (minimapRef.current && !nextHud.inMenu) {
         drawMinimap(minimapRef.current, nextHud);
       }
     });
     engineRef.current = engine;
+    setOnlineRooms(engine.network.getOnlineRooms());
+    engine.music.subscribe((ms) => setMusicState(ms));
+    engine.network.setCallbacks({
+      onJoinRequests: (reqs) => setJoinRequests(reqs),
+      onRooms: (rooms) => setOnlineRooms(rooms),
+      onApprovalState: (waiting, status, approved) => {
+        setWaitingApproval(waiting);
+        setApprovalStatus(status);
+        if (approved) {
+          engine.startFreeOrMission(null, selectedClass, timeOfDay);
+        }
+      },
+      onRemoteAudioStream: (stream) => engine.music.attachRemoteBroadcastStream(stream),
+    });
     return () => {
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  // Desktop keyboard support (WASD + Shift + Space + E + F)
+  // Desktop keyboard controls (WASD + Shift + Space + E + C + F)
   useEffect(() => {
     const keys = new Set<string>();
     const syncKeys = () => {
@@ -155,6 +214,7 @@ export const App: React.FC = () => {
       keys.add(e.code);
       if (e.code === 'KeyE') engineRef.current?.toggleEnterExitVehicle();
       if (e.code === 'KeyF') engineRef.current?.toggleSiren();
+      if (e.code === 'KeyC') engineRef.current?.cycleCameraMode();
       syncKeys();
     };
     const onUp = (e: KeyboardEvent) => {
@@ -169,23 +229,17 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const handleClassSelect = (c: OperatorClass) => {
-    setSelectedClass(c);
-    engineRef.current?.setOperatorClass(c);
+  const handleUpdateSettings = (partial: Partial<GameSettings>) => {
+    const next = { ...settings, ...partial };
+    setSettings(next);
+    engineRef.current?.applySettings(partial);
   };
 
-  const handleSkySelect = (t: TimeOfDay) => {
-    setTimeOfDay(t);
-    engineRef.current?.setTimeOfDay(t);
-  };
-
-  const handleQualitySelect = (q: GraphicsQuality) => {
-    setQuality(q);
-    engineRef.current?.setQuality(q);
-  };
-
-  const handleStart = () => {
-    engineRef.current?.startMatch(roomCode, selectedMode, selectedClass, timeOfDay, quality);
+  const handlePickMusicFolder = (files: FileList | null) => {
+    const stream = engineRef.current?.music.loadFolderFiles(files) || null;
+    if (stream) {
+      engineRef.current?.network.attachMusicBroadcastStream(stream);
+    }
   };
 
   const handleBodycamToggle = async () => {
@@ -196,13 +250,13 @@ export const App: React.FC = () => {
         try {
           await videoRef.current.play();
         } catch {
-          // autoplay may be deferred until user gesture completes
+          // noop
         }
       }
     }
   };
 
-  // Analog Joystick Pointer Handlers
+  // Virtual Analog Joystick handlers
   const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     joyPointerId.current = e.pointerId;
@@ -210,19 +264,16 @@ export const App: React.FC = () => {
     joyCenter.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     updateJoystick(e.clientX, e.clientY);
   };
-
   const onJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerId.current !== e.pointerId) return;
     updateJoystick(e.clientX, e.clientY);
   };
-
   const onJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerId.current !== e.pointerId) return;
     joyPointerId.current = null;
     setKnobOffset({ x: 0, y: 0 });
     engineRef.current?.setInput({ moveX: 0, moveY: 0 });
   };
-
   const updateJoystick = (clientX: number, clientY: number) => {
     const maxR = 38;
     const dx = clientX - joyCenter.current.x;
@@ -235,16 +286,17 @@ export const App: React.FC = () => {
     engineRef.current?.setInput({ moveX: ox / maxR, moveY: -oy / maxR });
   };
 
-  // Right-side Touch Drag Orbit Camera
+  // Full 360° Yaw + Pitch Touch Look Camera
   const onCamDown = (e: React.PointerEvent<HTMLDivElement>) => {
     camPointerId.current = e.pointerId;
-    camLastX.current = e.clientX;
+    camLastPos.current = { x: e.clientX, y: e.clientY };
   };
   const onCamMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (camPointerId.current !== e.pointerId) return;
-    const dx = e.clientX - camLastX.current;
-    camLastX.current = e.clientX;
-    engineRef.current?.adjustCameraYaw(-dx * 0.0085);
+    const dx = e.clientX - camLastPos.current.x;
+    const dy = e.clientY - camLastPos.current.y;
+    camLastPos.current = { x: e.clientX, y: e.clientY };
+    engineRef.current?.adjustCamera360(-dx * 0.0085, dy * 0.0055);
   };
   const onCamUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (camPointerId.current === e.pointerId) camPointerId.current = null;
@@ -257,128 +309,88 @@ export const App: React.FC = () => {
       ? 'BLOQUEIO'
       : 'NITRO'
     : selectedClass === 'BOMBEIRO'
-    ? 'JATO'
-    : selectedClass === 'POLICIAL'
-    ? 'CONTER'
-    : 'FUMAÇA';
+    ? 'JATO/SOCAR'
+    : 'SOCAR';
 
   return (
     <div className="game-shell">
-      {/* Live 100% 3D Three.js Canvas */}
       <canvas ref={glCanvasRef} className="gl-canvas" />
 
-      {/* Mandatory Landscape Prompt Overlay */}
+      <input
+        ref={hudFolderInputRef}
+        type="file"
+        multiple
+        accept="audio/*"
+        style={{ display: 'none' }}
+        // @ts-expect-error webkitdirectory supported by Chromium / Android WebView
+        webkitdirectory="true"
+        onChange={(e) => handlePickMusicFolder(e.target.files)}
+      />
+
+      {/* Portrait Orientation Lock Prompt */}
       <div className="rotate-overlay">
         <div className="rotate-icon">📱</div>
         <div className="rotate-title">GIRE O CELULAR</div>
         <div className="rotate-sub">
-          Protocolo Cinza: Porto Velho funciona exclusivamente em modo paisagem (horizontal) para melhor visão 3D em terceira pessoa.
+          Protocolo Cinza: Porto Velho roda exclusivamente em 3D horizontal (paisagem).
         </div>
       </div>
 
-      {/* Glassmorphism Lobby overlaid directly on live orbiting 3D Porto Velho city */}
-      {hud.inLobby && (
-        <div className="lobby-overlay">
-          <div className="lobby-panel">
-            <div>
-              <div className="lobby-brand">
-                <span className="brand-title">PROTOCOLO CINZA</span>
-                <span className="brand-badge">3D WEBGL</span>
-              </div>
-              <div className="brand-sub">PORTO VELHO DO SUL • TERCEIRA PESSOA</div>
-            </div>
-
-            <div>
-              <div className="section-label">CLASSE DO OPERADOR</div>
-              <div className="pill-row">
-                <button
-                  className={`pill-btn ${selectedClass === 'BOMBEIRO' ? 'active-fire' : ''}`}
-                  onClick={() => handleClassSelect('BOMBEIRO')}
-                >
-                  🚒 BOMBEIRO
-                </button>
-                <button
-                  className={`pill-btn ${selectedClass === 'POLICIAL' ? 'active-police' : ''}`}
-                  onClick={() => handleClassSelect('POLICIAL')}
-                >
-                  🚓 POLICIAL
-                </button>
-                <button
-                  className={`pill-btn ${selectedClass === 'CORREDOR' ? 'active-runner' : ''}`}
-                  onClick={() => handleClassSelect('CORREDOR')}
-                >
-                  🏎️ CORREDOR
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="section-label">MODO &amp; CLIMA</div>
-              <div className="pill-row">
-                {(['PVPVE', 'COOP', 'PVP', 'LIVRE'] as GameMode[]).map((m) => (
-                  <button
-                    key={m}
-                    className={`pill-btn ${selectedMode === m ? 'active-sky' : ''}`}
-                    onClick={() => setSelectedMode(m)}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-              <div className="pill-row" style={{ marginTop: 6 }}>
-                <button
-                  className={`pill-btn ${timeOfDay === 'NOITE' ? 'active-sky' : ''}`}
-                  onClick={() => handleSkySelect('NOITE')}
-                >
-                  🌧️ NOITE
-                </button>
-                <button
-                  className={`pill-btn ${timeOfDay === 'DIA' ? 'active-sky' : ''}`}
-                  onClick={() => handleSkySelect('DIA')}
-                >
-                  ☀️ DIA
-                </button>
-                {(['BAIXO', 'MEDIO', 'ALTO'] as GraphicsQuality[]).map((q) => (
-                  <button
-                    key={q}
-                    className={`pill-btn ${quality === q ? 'active-runner' : ''}`}
-                    onClick={() => handleQualitySelect(q)}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="section-label">SALA LAN / P2P (WEBRTC + BOTS IA)</div>
-              <input
-                className="lan-input"
-                value={roomCode}
-                onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                placeholder="Ex.: PV-7777 ou IP LAN"
-                maxLength={24}
-              />
-            </div>
-
-            <button className="cta-start" onClick={handleStart}>
-              ▶ INICIAR OPERAÇÃO 3D
-            </button>
-          </div>
-
-          <div className="lobby-side-info">
-            <strong>{selectedClass === 'BOMBEIRO' ? 'CORPO DE BOMBEIROS' : selectedClass === 'POLICIAL' ? 'POLÍCIA TÁTICA' : 'SINDICATO CORREDOR'}</strong>
-            <br />
-            {selectedClass === 'BOMBEIRO' && 'Farda refletiva, cilindro O₂ e caminhão com canhão d’água para apagar os focos do porto.'}
-            {selectedClass === 'POLICIAL' && 'Viatura SUV com sirene e giroflex refletido no asfalto molhado. Contenha o sindicato.'}
-            {selectedClass === 'CORREDOR' && 'Coupé turbinado com drift pesado, nitro e cortina de fumaça para despistar viaturas.'}
-          </div>
-        </div>
+      {/* Full Glassmorphism Menu overlaid on live 3D orbiting city */}
+      {hud.inMenu && (
+        <MenuSystem
+          activeTab={menuTab}
+          setActiveTab={setMenuTab}
+          selectedClass={selectedClass}
+          onSelectClass={(c) => {
+            setSelectedClass(c);
+            engineRef.current?.setOperatorClass(c);
+          }}
+          timeOfDay={timeOfDay}
+          onSelectTimeOfDay={(t) => {
+            setTimeOfDay(t);
+            engineRef.current?.setTimeOfDay(t);
+          }}
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          missions={engineRef.current?.missions.missions || []}
+          completedMissionIds={engineRef.current?.missions.getCompletedSet() || new Set()}
+          unlockedPhase={engineRef.current?.missions.getUnlockedPhase() || 1}
+          credits={hud.credits}
+          onlineRooms={onlineRooms}
+          joinRequests={joinRequests}
+          waitingApproval={waitingApproval}
+          approvalStatus={approvalStatus}
+          musicState={musicState}
+          onStartMission={(id) => engineRef.current?.startFreeOrMission(id, selectedClass, timeOfDay)}
+          onStartFree={() => engineRef.current?.startFreeOrMission(null, selectedClass, timeOfDay)}
+          onConnectLan={(code, host) => {
+            engineRef.current?.network.connectLan(code, host);
+            engineRef.current?.startFreeOrMission(null, selectedClass, timeOfDay);
+          }}
+          onHostOnline={(code, name) => {
+            engineRef.current?.network.hostOnlineRoom(code, name, selectedClass);
+            engineRef.current?.startFreeOrMission(null, selectedClass, timeOfDay);
+          }}
+          onRequestJoinOnline={(code, name) => {
+            engineRef.current?.network.requestJoinOnlineRoom(code, name, selectedClass);
+          }}
+          onApproveJoin={(id) => engineRef.current?.network.approveJoinRequest(id)}
+          onDenyJoin={(id) => engineRef.current?.network.denyJoinRequest(id)}
+          onSimulateJoinRequest={() => engineRef.current?.network.simulateIncomingJoinRequest()}
+          onPickMusicFolder={handlePickMusicFolder}
+          onMusicPrev={() => engineRef.current?.music.prev()}
+          onMusicToggle={() => engineRef.current?.music.togglePlayPause()}
+          onMusicNext={() => engineRef.current?.music.next()}
+          onMusicVolume={(v) => engineRef.current?.music.setVolume(v)}
+          onMusicMute={() => engineRef.current?.music.toggleMute()}
+        />
       )}
 
       {/* Active Gameplay Landscape HUD */}
-      {!hud.inLobby && (
+      {!hud.inMenu && (
         <div className="hud-layer">
+          {/* Full-screen 360° Yaw/Pitch drag surface behind buttons */}
           <div
             className="hud-touch-area"
             onPointerDown={onCamDown}
@@ -387,20 +399,40 @@ export const App: React.FC = () => {
             onPointerCancel={onCamUp}
           />
 
-          {/* Top-Left: Back, LAN Telemetry & GPS */}
+          {/* Host Join Approval Live Alert in Gameplay */}
+          {joinRequests.length > 0 && (
+            <div className="live-approval-toast">
+              <span>
+                🔔 <strong>{joinRequests[0].playerName}</strong> quer entrar na sala ({joinRequests[0].operatorClass})
+              </span>
+              <button className="pill-btn active-runner" onClick={() => engineRef.current?.network.approveJoinRequest(joinRequests[0].requestId)}>
+                APROVAR
+              </button>
+              <button className="pill-btn active-fire" onClick={() => engineRef.current?.network.denyJoinRequest(joinRequests[0].requestId)}>
+                RECUSAR
+              </button>
+            </div>
+          )}
+
+          {/* Top-Left: Menu, Network Ping, Radio Channel & GPS */}
           <div className="hud-top-left">
             <div className="hud-chip-row">
-              <button className="back-btn" onClick={() => engineRef.current?.returnToLobby()} aria-label="Voltar ao Lobby">
-                ←
+              <button className="back-btn" onClick={() => engineRef.current?.returnToMenu()} aria-label="Menu">
+                ☰
               </button>
               <div className="telemetry-pill">
-                LAN {hud.pingMs}ms • {hud.playersOnline} JOG • {hud.fps} FPS • {hud.radioChannel}
+                {hud.networkMode} {hud.pingMs}ms • {hud.playersOnline} JOG • {hud.fps} FPS
               </div>
+              <button className="cam-toggle-btn" onClick={() => engineRef.current?.cycleRadioChannel()}>
+                📻 {hud.radioChannel}
+              </button>
             </div>
-            <div className="gps-pill">📍 {hud.gpsLabel}</div>
+            <div className="gps-pill">
+              📍 {hud.gpsLabel} • {hud.credits} CR
+            </div>
           </div>
 
-          {/* Top-Center: 3-Faction Scoreboard & Timer */}
+          {/* Top-Center: Scoreboard + Mission Progress */}
           <div className="hud-top-center">
             <div className="scoreboard">
               <span className="score-pol">POL {hud.policeScore}</span>
@@ -408,24 +440,69 @@ export const App: React.FC = () => {
               <span className="score-fire">BMB {hud.fireScore}</span>
               <span className="score-sin">SIN {hud.syndicateScore}</span>
             </div>
-            <div className="objective-pill">{hud.activeObjective}</div>
+            <div className="objective-pill">
+              {hud.missionLabel} ({hud.missionProgressText}) • {hud.activeObjective}
+            </div>
+            {hud.missionBanner && <div className="mission-banner">{hud.missionBanner}</div>}
           </div>
 
-          {/* Top-Right: On-Demand Bodycam PIP (OFF by default) */}
+          {/* Top-Right: Camera Cycle, Music Drawer & On-Demand Bodycam PIP */}
           <div className="hud-top-right">
-            <button
-              className={`cam-toggle-btn ${hud.bodycamOn ? 'active' : ''}`}
-              onClick={handleBodycamToggle}
-            >
-              {hud.bodycamOn ? '● FECHAR BODYCAM' : '📷 BODYCAM PIP'}
-            </button>
+            <div className="hud-chip-row">
+              <button className="cam-toggle-btn" onClick={() => engineRef.current?.cycleCameraMode()}>
+                🎥 {CAMERA_LABELS[hud.cameraMode]}
+              </button>
+              <button
+                className={`cam-toggle-btn ${musicDrawerOpen ? 'active' : ''}`}
+                onClick={() => setMusicDrawerOpen(!musicDrawerOpen)}
+              >
+                🎵
+              </button>
+              <button
+                className={`cam-toggle-btn ${hud.bodycamOn ? 'active' : ''}`}
+                onClick={handleBodycamToggle}
+              >
+                {hud.bodycamOn ? '● CAM' : '📷 CAM'}
+              </button>
+            </div>
+
+            {musicDrawerOpen && (
+              <div className="hud-music-drawer">
+                <div className="mission-title" style={{ fontSize: 10 }}>
+                  {musicState.currentTitle}
+                </div>
+                <div className="pill-row">
+                  <button className="pill-btn" style={{ minWidth: 32 }} onClick={() => hudFolderInputRef.current?.click()}>
+                    📂
+                  </button>
+                  <button className="pill-btn" style={{ minWidth: 32 }} onClick={() => engineRef.current?.music.prev()}>
+                    ⏮
+                  </button>
+                  <button className="pill-btn active-sky" style={{ minWidth: 32 }} onClick={() => engineRef.current?.music.togglePlayPause()}>
+                    {musicState.isPlaying ? '⏸' : '▶'}
+                  </button>
+                  <button className="pill-btn" style={{ minWidth: 32 }} onClick={() => engineRef.current?.music.next()}>
+                    ⏭
+                  </button>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={musicState.volume}
+                  onChange={(e) => engineRef.current?.music.setVolume(parseFloat(e.target.value))}
+                />
+              </div>
+            )}
+
             <div className="bodycam-pip" style={{ display: hud.bodycamOn ? 'block' : 'none' }}>
               <video ref={videoRef} playsInline muted />
               <span className="bodycam-rec">REC • 15FPS</span>
             </div>
           </div>
 
-          {/* Bottom-Left: Circular Radar Minimap + Analog Joystick */}
+          {/* Bottom-Left: Analog Joystick + Circular Radar Minimap */}
           <div className="hud-bottom-left">
             <div
               className="joystick-base"
@@ -446,12 +523,12 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Bottom-Right: Telemetry Card + Large Ergonomic Action Buttons */}
+          {/* Bottom-Right: Telemetry Card + Large Ergonomic Buttons */}
           <div className="hud-bottom-right">
             <div className="status-card">
               <div className="speed-row">
-                <span className="speed-val">{hud.inVehicle ? hud.speedKmh : hud.animState === 'RUN' ? 'RUN' : 'A PÉ'}</span>
-                <span className="speed-unit">{hud.inVehicle ? 'KM/H' : hud.firesActive + ' FOCOS'}</span>
+                <span className="speed-val">{hud.inVehicle ? hud.speedKmh : hud.animState}</span>
+                <span className="speed-unit">{hud.inVehicle ? `KM/H • ${hud.activeVehicleLabel}` : `HP ${hud.hp}%`}</span>
               </div>
               <div className="bar-label">
                 <span>{selectedClass === 'BOMBEIRO' ? 'ÁGUA' : 'NITRO'}</span>
@@ -461,11 +538,11 @@ export const App: React.FC = () => {
                 <div className="bar-fill-nitro" style={{ width: `${hud.nitroOrWater}%` }} />
               </div>
               <div className="bar-label">
-                <span>INTEGRIDADE</span>
-                <span>{hud.integrity}%</span>
+                <span>{hud.inVehicle ? 'VEÍCULO' : 'SAÚDE'}</span>
+                <span>{hud.inVehicle ? hud.integrity : hud.hp}%</span>
               </div>
               <div className="bar-track">
-                <div className="bar-fill-hp" style={{ width: `${hud.integrity}%` }} />
+                <div className="bar-fill-hp" style={{ width: `${hud.inVehicle ? hud.integrity : hud.hp}%` }} />
               </div>
             </div>
 
@@ -493,7 +570,7 @@ export const App: React.FC = () => {
                 onClick={() => engineRef.current?.toggleEnterExitVehicle()}
               >
                 <span>{hud.inVehicle ? '🚶' : '🚗'}</span>
-                <span>{hud.inVehicle ? 'SAIR' : 'ENTRAR'}</span>
+                <span>{hud.inVehicle ? 'SAIR' : hud.nearVehicleLabel ? 'ROUBAR' : 'ENTRAR'}</span>
               </button>
 
               <button
@@ -511,12 +588,12 @@ export const App: React.FC = () => {
                 style={{ gridColumn: 'span 2' }}
                 onPointerDown={() => {
                   engineRef.current?.setInput({ actionHeld: true });
-                  engineRef.current?.triggerActionPulse();
+                  engineRef.current?.triggerAttackOrAction();
                 }}
                 onPointerUp={() => engineRef.current?.setInput({ actionHeld: false })}
                 onPointerCancel={() => engineRef.current?.setInput({ actionHeld: false })}
               >
-                <span>{selectedClass === 'BOMBEIRO' ? '💦' : selectedClass === 'POLICIAL' ? '🛡' : '🔥'}</span>
+                <span>{hud.inVehicle ? '🔥' : '👊'}</span>
                 <span>{actionLabel}</span>
               </button>
             </div>

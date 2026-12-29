@@ -53,18 +53,20 @@ jobs:
               xml = f.read()
 
           perms = [
-              "android.permission.INTERNET",
-              "android.permission.ACCESS_NETWORK_STATE",
-              "android.permission.ACCESS_WIFI_STATE",
-              "android.permission.CHANGE_WIFI_MULTICAST_STATE",
-              "android.permission.RECORD_AUDIO",
-              "android.permission.CAMERA",
-              "android.permission.ACCESS_FINE_LOCATION",
-              "android.permission.ACCESS_COARSE_LOCATION",
+              ("android.permission.INTERNET", ""),
+              ("android.permission.ACCESS_NETWORK_STATE", ""),
+              ("android.permission.ACCESS_WIFI_STATE", ""),
+              ("android.permission.CHANGE_WIFI_MULTICAST_STATE", ""),
+              ("android.permission.RECORD_AUDIO", ""),
+              ("android.permission.CAMERA", ""),
+              ("android.permission.ACCESS_FINE_LOCATION", ""),
+              ("android.permission.ACCESS_COARSE_LOCATION", ""),
+              ("android.permission.READ_MEDIA_AUDIO", ""),
+              ("android.permission.READ_EXTERNAL_STORAGE", ' android:maxSdkVersion="32"'),
           ]
           missing = [
-              f'    <uses-permission android:name="{p}" />'
-              for p in perms
+              f'    <uses-permission android:name="{p}"{extra} />'
+              for p, extra in perms
               if p not in xml
           ]
           if missing:
