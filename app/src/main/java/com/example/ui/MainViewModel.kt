@@ -294,6 +294,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         plugin.lanDiscovery.startLobbyScan(viewModelScope)
     }
 
+    fun exitOperation3D(
+        saveProgress: Boolean,
+        score: Int,
+        evidencesDone: Int,
+        durationSec: Int,
+    ) {
+        if (saveProgress && !matchResultRecorded && (evidencesDone > 0 || durationSec >= 5)) {
+            matchResultRecorded = true
+            viewModelScope.launch {
+                val act = campaignActs.value.firstOrNull { it.actNumber == _selectedActNumber.value }
+                val preset = garagePresets.value.firstOrNull { it.vehicleClass == _selectedClass.value.id }
+                val policePts = if (_selectedClass.value == OperatorClass.POLICIAL) score / 15 else score / 40
+                val firePts = if (_selectedClass.value == OperatorClass.BOMBEIRO) score / 15 else score / 45
+                val synPts = if (_selectedClass.value == OperatorClass.CORREDOR) score / 15 else score / 50
+                val record = LanMatchRecordEntity(
+                    actNumber = _selectedActNumber.value,
+                    modeId = _selectedMode.value.id,
+                    operatorClass = _selectedClass.value.id,
+                    policeScore = policePts,
+                    fireScore = firePts,
+                    syndicateScore = synPts,
+                    fleetIntegrityPercent = 96,
+                    evidencesFound = evidencesDone,
+                    durationSeconds = durationSec.coerceAtLeast(1),
+                    avgPingMs = 8,
+                    moralOutcome = if (evidencesDone >= 3) "COOPERATIVO" else "NEUTRO",
+                    playedAtMillis = System.currentTimeMillis(),
+                )
+                repository.recordMatchResult(
+                    act = act,
+                    record = record,
+                    unlockedEvidenceIds = emptyList(),
+                    policeDelta = if (evidencesDone > 0) 4 else 1,
+                    fireDelta = if (evidencesDone > 0) 4 else 1,
+                    portoDelta = if (evidencesDone >= 2) 3 else 0,
+                    reputationSnapshot = reputations.value,
+                    currentPreset = preset,
+                    wearAdded = 3,
+                )
+                postBanner("Operação 3D salva em dossier_sqlite.db")
+            }
+        }
+        simLoopJob?.cancel()
+        simLoopJob = null
+        plugin.radioPtt.stopTransmit()
+        _isPlaying.value = false
+        _bodycamOpen.value = false
+        plugin.lanDiscovery.startLobbyScan(viewModelScope)
+    }
+
     private fun persistMatchResult(snap: SimulationSnapshot) {
         viewModelScope.launch {
             val act = campaignActs.value.firstOrNull { it.actNumber == _selectedActNumber.value }

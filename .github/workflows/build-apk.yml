@@ -105,9 +105,10 @@ jobs:
       - name: Publish direct APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: "Protocolo Cinza — APK Debug"
-          body: "Download direto do APK (sem arquivo .zip). Toque em ProtocoloCinza.apk abaixo para baixar e instalar."
+          tag_name: build-${{ github.run_number }}
+          name: "Protocolo Cinza 3D Three.js (v4.0) — Build #${{ github.run_number }}"
+          body: "Versão 100% 3D em Three.js (paisagem obrigatória) — Personagens articulados (Bombeiro, Policial, Corredor), cidade Porto Velho do Sul com faróis em cone e giroflex, física Simcade, LAN WebRTC + Bots IA, PTT e Bodycam PIP. Baixe ProtocoloCinza.apk abaixo."
           files: ProtocoloCinza.apk
+          make_latest: "true"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -275,6 +275,18 @@ private fun TopStatusBar(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(FireRed))
                         Text("PROTOCOLO CINZA", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = SyndicateEmerald.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, SyndicateEmerald),
+                        ) {
+                            Text(
+                                text = "v3.0 3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SyndicateEmerald,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
                     }
                     Text(
                         text = "$localIp:7777 • ${telemetry.fps} FPS",
@@ -328,7 +340,21 @@ private fun TopStatusBar(
                 ) {
                     Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(FireRed))
                     Column {
-                        Text("PROTOCOLO CINZA", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("PROTOCOLO CINZA", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = SyndicateEmerald.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, SyndicateEmerald),
+                            ) {
+                                Text(
+                                    text = "v3.0 3D",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SyndicateEmerald,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                         Text(
                             text = "IP $localIp:7777  •  ${telemetry.fps} FPS  •  RAM ${telemetry.usedRamMb}/${telemetry.maxBudgetMb}MB",
                             style = MaterialTheme.typography.labelSmall,

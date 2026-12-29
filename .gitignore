@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+capacitor_threejs/node_modules/
+capacitor_threejs/dist/
+capacitor_threejs/android/
+ProtocoloCinza-ThreeJS.apk
+ProtocoloCinza.apk
