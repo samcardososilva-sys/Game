@@ -2,6 +2,8 @@ package com.example.web3d
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -14,6 +16,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -72,6 +75,22 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
     var pendingWebPermission by remember { mutableStateOf<PermissionRequest?>(null) }
     var pendingGeoCallback by remember { mutableStateOf<GeolocationPermissions.Callback?>(null) }
     var pendingGeoOrigin by remember { mutableStateOf<String?>(null) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    // Zero-permission Android Storage Access Framework (SAF) audio picker for <input type="file" accept="audio/*" multiple>
+    val audioFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val cb = pendingFileCallback
+        pendingFileCallback = null
+        if (cb != null) {
+            if (uris.isNotEmpty()) {
+                cb.onReceiveValue(uris.toTypedArray())
+            } else {
+                cb.onReceiveValue(null)
+            }
+        }
+    }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -171,6 +190,18 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
                         Log.e(TAG, "Three.js WebGL fallback requested: $reason")
                         triggerFallback(reason)
                     }
+
+                    @JavascriptInterface
+                    fun copyToClipboard(text: String): Boolean {
+                        return try {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Protocolo Cinza", text))
+                            true
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Clipboard copy failed", e)
+                            false
+                        }
+                    }
                 },
                 "AndroidBridge"
             )
@@ -249,6 +280,29 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
                     } else {
                         pendingWebPermission = request
                         mediaPermissionLauncher.launch(needed.toTypedArray())
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    pendingFileCallback?.onReceiveValue(null)
+                    pendingFileCallback = filePathCallback
+                    return try {
+                        val acceptTypes = fileChooserParams?.acceptTypes
+                            ?.filter { it.isNotBlank() }
+                            ?.toTypedArray()
+                            ?.ifEmpty { arrayOf("audio/*") }
+                            ?: arrayOf("audio/*")
+                        audioFilePickerLauncher.launch(acceptTypes)
+                        true
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to open SAF audio picker", e)
+                        pendingFileCallback?.onReceiveValue(null)
+                        pendingFileCallback = null
+                        false
                     }
                 }
 

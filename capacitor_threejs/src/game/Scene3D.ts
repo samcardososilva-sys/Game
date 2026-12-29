@@ -102,16 +102,26 @@ export class ProtocoloCinzaEngine {
     musicVolume: 0.65,
     wsServerUrl: 'wss://echo.websocket.events',
     gpsEnabled: true,
+    minimapRotate: true,
   };
 
   private timeOfDay: TimeOfDay = 'NOITE';
   private operatorClass: OperatorClass = 'BOMBEIRO';
   private cameraMode: CameraMode = 'TPS_CLOSE';
   private inMenu = true;
+  private isPaused = false;
+  private lastMissionId: number | null = null;
 
   private input: InputState = { moveX: 0, moveY: 0, sprintOrDrift: false, actionHeld: false };
   private cameraYawOffset = 0;
   private cameraPitchOffset = 0.14;
+  private smoothCamYaw = 0.35;
+  private lastManualCamAt = -99;
+  private cameraManualActive = false;
+  private bufferedAction: 'ENTER_EXIT' | 'ATTACK' | null = null;
+  private bufferedActionTimer = 0;
+  private damageFlash = 0;
+
   private playerX = -0.85;
   private playerZ = 2.0;
   private playerYaw = 0.35;
@@ -146,6 +156,7 @@ export class ProtocoloCinzaEngine {
 
   private camTargetPos = new THREE.Vector3();
   private camLookPos = new THREE.Vector3();
+  private tmpEyeWorld = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, onHud: (hud: HudTelemetry) => void) {
     this.canvas = canvas;
@@ -224,6 +235,7 @@ export class ProtocoloCinzaEngine {
 
     this.network.setCallbacks({
       onRemoteAudioStream: (stream) => this.music.attachRemoteBroadcastStream(stream),
+      onStatus: () => this.emitHud(),
     });
 
     this.applyQuality(this.settings.quality);
@@ -638,6 +650,8 @@ export class ProtocoloCinzaEngine {
     const idx = CAMERA_ORDER.indexOf(this.cameraMode);
     this.cameraMode = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
     this.cameraYawOffset = 0;
+    this.cameraManualActive = false;
+    this.lastManualCamAt = -99;
     this.cameraPitchOffset = this.cameraMode === 'COCKPIT' ? 0.02 : 0.14;
     this.emitHud();
   }
@@ -650,9 +664,12 @@ export class ProtocoloCinzaEngine {
   }
 
   startFreeOrMission(missionId: number | null, opClass: OperatorClass, tod: TimeOfDay) {
+    this.lastMissionId = missionId;
     this.setOperatorClass(opClass);
     this.setTimeOfDay(tod);
     this.inMenu = false;
+    this.isPaused = false;
+    this.damageFlash = 0;
     this.sfx.unlock();
     this.playerHp = 100;
     this.playerIntegrity = 100;
@@ -663,8 +680,13 @@ export class ProtocoloCinzaEngine {
     this.playerX = veh ? veh.x + 3.0 : -0.85;
     this.playerZ = veh ? veh.z + 1.6 : 2.0;
     this.playerYaw = 0.35;
+    this.smoothCamYaw = this.playerYaw;
     this.cameraYawOffset = 0;
+    this.cameraManualActive = false;
+    this.lastManualCamAt = -99;
     this.cameraPitchOffset = 0.14;
+    this.bufferedAction = null;
+    this.bufferedActionTimer = 0;
     this.resetFires();
 
     if (missionId !== null) {
@@ -675,14 +697,31 @@ export class ProtocoloCinzaEngine {
     this.emitHud();
   }
 
+  togglePause() {
+    if (this.inMenu) return;
+    this.isPaused = !this.isPaused;
+    if (this.isPaused) {
+      this.input = { moveX: 0, moveY: 0, sprintOrDrift: false, actionHeld: false };
+    }
+    this.emitHud();
+  }
+
+  restartCurrentMode() {
+    this.startFreeOrMission(this.lastMissionId, this.operatorClass, this.timeOfDay);
+  }
+
   returnToMenu() {
     this.inMenu = true;
+    this.isPaused = false;
     this.activeVehicle = null;
+    this.damageFlash = 0;
     this.hero.root.visible = true;
+    this.input = { moveX: 0, moveY: 0, sprintOrDrift: false, actionHeld: false };
     this.emitHud();
   }
 
   setInput(partial: Partial<InputState>) {
+    if (this.isPaused) return;
     this.input = { ...this.input, ...partial };
   }
 
@@ -693,16 +732,24 @@ export class ProtocoloCinzaEngine {
       -0.38,
       Math.min(0.68, this.cameraPitchOffset + deltaPitchRad * sens)
     );
+    this.lastManualCamAt = this.elapsed;
+    this.cameraManualActive = true;
   }
 
   /** Steal or enter ANY nearby vehicle (car, SUV, fire truck, cargo truck, city bus!) */
   toggleEnterExitVehicle() {
-    if (this.inMenu) return;
+    if (this.inMenu || this.isPaused) return;
+    if (this.animLockTimer > 0) {
+      this.bufferedAction = 'ENTER_EXIT';
+      this.bufferedActionTimer = 0.18;
+      return;
+    }
     if (this.activeVehicle) {
       const v = this.activeVehicle;
       this.playerX = v.x - Math.cos(v.yaw) * (v.width * 0.65 + 1.0);
       this.playerZ = v.z + Math.sin(v.yaw) * (v.width * 0.65 + 1.0);
       this.playerYaw = v.yaw;
+      this.smoothCamYaw = v.yaw;
       this.activeVehicle = null;
       this.hero.root.visible = true;
       this.animState = 'EXIT_VEHICLE';
@@ -713,8 +760,11 @@ export class ProtocoloCinzaEngine {
     }
     const near = this.findNearestVehicle(6.5);
     if (near) {
-      near.isTrafficAi = false; // Steal AI traffic seamlessly GTA-style!
+      near.isTrafficAi = false;
       this.activeVehicle = near;
+      this.smoothCamYaw = near.yaw;
+      this.cameraYawOffset = 0;
+      this.cameraManualActive = false;
       this.hero.root.visible = false;
       this.animState = 'ENTER_VEHICLE';
       this.animLockTimer = 0.25;
@@ -733,7 +783,12 @@ export class ProtocoloCinzaEngine {
 
   /** Real Melee Attack / Punch / Push with forward hitbox against NPCs & peers! */
   triggerAttackOrAction() {
-    if (this.inMenu || this.actionCooldown > 0) return;
+    if (this.inMenu || this.isPaused) return;
+    if (this.actionCooldown > 0) {
+      this.bufferedAction = 'ATTACK';
+      this.bufferedActionTimer = 0.18;
+      return;
+    }
     this.actionCooldown = 0.35;
 
     if (!this.activeVehicle) {
@@ -863,7 +918,12 @@ export class ProtocoloCinzaEngine {
       this.fpsAcc = 0;
     }
 
-    this.stepSimulation(dt);
+    if (!this.isPaused) {
+      this.stepSimulation(dt);
+    } else {
+      // Quiet continuous audio stems cleanly when paused
+      this.sfx.updateContinuous(dt, false, 0, false, false, false, false, false);
+    }
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
 
@@ -880,6 +940,21 @@ export class ProtocoloCinzaEngine {
     this.actionCooldown = Math.max(0, this.actionCooldown - dt);
     this.animLockTimer = Math.max(0, this.animLockTimer - dt);
     this.screenShake = Math.max(0, this.screenShake - dt * 1.6);
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
+
+    // Flush buffered input actions once cooldown/lock ends
+    if (this.bufferedAction) {
+      this.bufferedActionTimer -= dt;
+      if (this.bufferedActionTimer <= 0) {
+        this.bufferedAction = null;
+      } else if (this.bufferedAction === 'ENTER_EXIT' && this.animLockTimer <= 0) {
+        this.bufferedAction = null;
+        this.toggleEnterExitVehicle();
+      } else if (this.bufferedAction === 'ATTACK' && this.actionCooldown <= 0) {
+        this.bufferedAction = null;
+        this.triggerAttackOrAction();
+      }
+    }
 
     if (!this.inMenu) {
       this.missions.tick(dt);
@@ -963,6 +1038,7 @@ export class ProtocoloCinzaEngine {
         this.lastIsDrifting = res.drifting;
         if (res.crashed) {
           this.screenShake = Math.min(0.45, this.screenShake + 0.25);
+          this.damageFlash = Math.min(1, this.damageFlash + Math.min(0.75, res.impactSpeed * 0.05));
           this.sfx.playImpact(Math.min(1, res.impactSpeed / 18));
           for (let i = 0; i < 6; i++) {
             this.particles.emit(v.x, 1.0, v.z, (Math.random() - 0.5) * 8, 2 + Math.random() * 3, (Math.random() - 0.5) * 8, 0xfbbf24, 0.55, 0.45);
@@ -987,13 +1063,13 @@ export class ProtocoloCinzaEngine {
           }
         }
       } else {
-        // On-foot movement with solid building, pole, tree & vehicle push-out collisions!
+        // On-foot movement relative to auto-following camera yaw + solid collisions!
         const mag = Math.hypot(this.input.moveX, this.input.moveY);
         const sprinting = this.input.sprintOrDrift && mag > 0.15;
         const speed = mag > 0.08 ? (sprinting ? 9.6 : 5.2) * Math.min(1, mag) : 0;
 
         if (mag > 0.08) {
-          const baseYaw = this.cameraMode === 'COCKPIT' ? this.playerYaw + this.cameraYawOffset : this.cameraYawOffset;
+          const baseYaw = this.cameraMode === 'COCKPIT' ? this.playerYaw + this.cameraYawOffset : this.smoothCamYaw;
           const camFwdX = Math.sin(baseYaw);
           const camFwdZ = Math.cos(baseYaw);
           const camRightX = -camFwdZ;
@@ -1189,6 +1265,7 @@ export class ProtocoloCinzaEngine {
             (this.vehicles[i] === this.activeVehicle || this.vehicles[j] === this.activeVehicle)
           ) {
             this.screenShake = Math.max(this.screenShake, Math.min(0.4, impact * 0.04));
+            this.damageFlash = Math.min(1, this.damageFlash + Math.min(0.7, impact * 0.045));
             this.sfx.playImpact(Math.min(1, impact / 15));
           }
         }
@@ -1319,6 +1396,7 @@ export class ProtocoloCinzaEngine {
           npc.attackCd = 1.4;
           npc.char.triggerAttack();
           this.playerHp = Math.max(10, this.playerHp - 8);
+          this.damageFlash = Math.min(1, this.damageFlash + 0.55);
           this.screenShake = Math.max(this.screenShake, 0.14);
           this.sfx.playPunch();
         } else if (d >= 22) {
@@ -1497,15 +1575,20 @@ export class ProtocoloCinzaEngine {
     if (this.cameraMode === 'COCKPIT') {
       if (this.activeVehicle) {
         const v = this.activeVehicle;
-        const eyeWorld = v.driverEyeLocal.clone();
-        v.bodyGroup.localToWorld(eyeWorld);
-        this.camera.position.copy(eyeWorld);
+        this.tmpEyeWorld.copy(v.driverEyeLocal);
+        v.bodyGroup.localToWorld(this.tmpEyeWorld);
+        this.camera.position.copy(this.tmpEyeWorld);
+        if (this.elapsed - this.lastManualCamAt > 2.2) {
+          this.cameraYawOffset *= Math.max(0, 1 - dt * 2.5);
+          this.cameraManualActive = false;
+        }
         const lookYaw = v.yaw + this.cameraYawOffset;
+        this.smoothCamYaw = lookYaw;
         const lookDist = 14;
         this.camLookPos.set(
-          eyeWorld.x + Math.sin(lookYaw) * Math.cos(this.cameraPitchOffset) * lookDist,
-          eyeWorld.y - Math.sin(this.cameraPitchOffset) * lookDist * 0.6,
-          eyeWorld.z + Math.cos(lookYaw) * Math.cos(this.cameraPitchOffset) * lookDist
+          this.tmpEyeWorld.x + Math.sin(lookYaw) * Math.cos(this.cameraPitchOffset) * lookDist,
+          this.tmpEyeWorld.y - Math.sin(this.cameraPitchOffset) * lookDist * 0.6,
+          this.tmpEyeWorld.z + Math.cos(lookYaw) * Math.cos(this.cameraPitchOffset) * lookDist
         );
         this.camera.lookAt(this.camLookPos);
         this.camera.fov = 70;
@@ -1516,6 +1599,7 @@ export class ProtocoloCinzaEngine {
       const eyeY = groundY + 1.66;
       this.camera.position.set(this.playerX + shakeX * 0.3, eyeY + shakeY * 0.3, this.playerZ);
       const yaw = this.playerYaw + this.cameraYawOffset;
+      this.smoothCamYaw = yaw;
       this.camLookPos.set(
         this.playerX + Math.sin(yaw) * 12,
         eyeY - Math.sin(this.cameraPitchOffset) * 8,
@@ -1530,6 +1614,7 @@ export class ProtocoloCinzaEngine {
     // 2) CINEMATIC SIDE / ORBIT
     if (this.cameraMode === 'CINEMATIC') {
       const a = this.elapsed * 0.35 + this.cameraYawOffset;
+      this.smoothCamYaw = a + Math.PI;
       const dist = this.activeVehicle ? 11.5 : 7.5;
       this.camTargetPos.set(
         this.playerX + Math.sin(a) * dist,
@@ -1542,27 +1627,48 @@ export class ProtocoloCinzaEngine {
       return;
     }
 
-    // 3) TPS_CLOSE (GTA Over-the-Shoulder) & TPS_FAR (Chase Cam w/ Dynamic FOV)
+    // 3) TPS_CLOSE & TPS_FAR — Auto-follow & auto-orient behind character/vehicle with velocity look-ahead!
     const inCar = this.activeVehicle !== null;
     const isFar = this.cameraMode === 'TPS_FAR';
-    if (inCar && Math.abs(this.playerSpeed) > 4.0) {
-      this.cameraYawOffset *= Math.max(0, 1 - dt * 1.1);
+    const manualIdle = this.elapsed - this.lastManualCamAt;
+    if (manualIdle > 1.8) {
+      this.cameraManualActive = false;
+      const returnSpeed = inCar ? 2.6 : 2.1;
+      this.cameraYawOffset *= Math.max(0, 1 - dt * returnSpeed);
     }
-    const yaw = inCar ? this.playerYaw + this.cameraYawOffset : this.cameraYawOffset;
-    const dist = inCar ? (isFar ? 12.2 : 8.6) : isFar ? 7.6 : 4.8;
-    const height = inCar ? (isFar ? 5.2 : 3.7) : isFar ? 3.5 : 2.3;
+
+    // Smooth shortest-angle follow behind playerYaw (or vehicle yaw) when not manually dragging
+    const targetYaw = this.playerYaw + this.cameraYawOffset;
+    let yawDiff = targetYaw - this.smoothCamYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    const followRate = this.cameraManualActive
+      ? 12.0
+      : inCar
+      ? 5.8
+      : this.playerSpeed > 0.4
+      ? 3.2
+      : 1.6;
+    this.smoothCamYaw += yawDiff * Math.min(1, dt * followRate);
+
+    const yaw = this.smoothCamYaw;
+    const dist = inCar ? (isFar ? 12.2 : 8.6) : isFar ? 7.6 : 5.0;
+    const height = inCar ? (isFar ? 5.2 : 3.7) : isFar ? 3.5 : 2.4;
+    const lookAhead = inCar
+      ? Math.min(7.5, Math.abs(this.playerSpeed) * 0.24) + 3.2
+      : Math.min(2.6, this.playerSpeed * 0.22) + 1.4;
 
     this.camTargetPos.set(
       this.playerX - Math.sin(yaw) * dist + shakeX,
       groundY + height + this.cameraPitchOffset * 3.8 + shakeY,
       this.playerZ - Math.cos(yaw) * dist
     );
-    this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * (inCar ? 7.5 : 9.0)));
+    this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * (inCar ? 8.0 : 9.5)));
 
     this.camLookPos.set(
-      this.playerX + Math.sin(yaw) * (inCar ? 4.5 : 2.2),
-      groundY + (inCar ? 1.55 : 1.55) - this.cameraPitchOffset * 2.4,
-      this.playerZ + Math.cos(yaw) * (inCar ? 4.5 : 2.2)
+      this.playerX + Math.sin(this.playerYaw) * lookAhead,
+      groundY + 1.55 - this.cameraPitchOffset * 2.4,
+      this.playerZ + Math.cos(this.playerYaw) * lookAhead
     );
     this.camera.lookAt(this.camLookPos);
 
@@ -1635,6 +1741,7 @@ export class ProtocoloCinzaEngine {
     const speedKmh = Math.round(this.playerSpeed * 3.6);
     this.onHud({
       inMenu: this.inMenu,
+      isPaused: this.isPaused,
       fps: this.fpsValue,
       timerText,
       policeScore: Math.round(this.policeScore),
@@ -1642,7 +1749,10 @@ export class ProtocoloCinzaEngine {
       syndicateScore: Math.round(this.syndicateScore),
       pingMs: this.network.getPingMs(),
       networkMode: this.network.mode,
+      networkStatus: this.network.getStatus(),
+      networkMessage: this.network.getStatusMessage(),
       roomLabel: this.network.roomCode,
+      isHost: this.network.isHost,
       playersOnline: 1 + this.network.getPeers().length,
       radioChannel: this.network.radioChannel,
       pttActive: this.pttActive,
@@ -1651,6 +1761,7 @@ export class ProtocoloCinzaEngine {
         : 'GPS OFF',
       bodycamOn: this.bodycamOn,
       cameraMode: this.cameraMode,
+      cameraManualActive: this.cameraManualActive,
       timeOfDay: this.timeOfDay,
       operatorClass: this.operatorClass,
       inVehicle: this.activeVehicle !== null,
@@ -1663,12 +1774,14 @@ export class ProtocoloCinzaEngine {
       nitroOrWater: Math.round(this.nitroOrWater),
       integrity: Math.round(this.playerIntegrity),
       hp: Math.round(this.playerHp),
+      damageFlash: this.damageFlash,
       sirenOn: this.activeVehicle?.sirenOn ?? false,
       isDrifting: this.lastIsDrifting,
       animState: this.animState,
       playerX: this.playerX,
       playerZ: this.playerZ,
       playerYaw: this.playerYaw,
+      cameraYaw: this.smoothCamYaw,
       activeObjective,
       missionLabel: this.missions.getPhaseLabel(),
       missionProgressText: this.missions.getProgressText(),

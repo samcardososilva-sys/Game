@@ -121,11 +121,21 @@ export interface JoinRequest {
   ts: number;
 }
 
+export type NetworkStatus =
+  | 'IDLE'
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'RECONNECTING'
+  | 'FALLBACK_LOCAL'
+  | 'ERROR';
+
 export interface MusicState {
   tracksCount: number;
   currentIndex: number;
   currentTitle: string;
   isPlaying: boolean;
+  isLoading: boolean;
+  errorMessage: string | null;
   volume: number; // 0..1
   muted: boolean;
   broadcasting: boolean;
@@ -142,10 +152,12 @@ export interface GameSettings {
   musicVolume: number; // 0..1
   wsServerUrl: string;
   gpsEnabled: boolean;
+  minimapRotate: boolean;
 }
 
 export interface HudTelemetry {
   inMenu: boolean;
+  isPaused: boolean;
   fps: number;
   timerText: string;
   policeScore: number;
@@ -153,13 +165,17 @@ export interface HudTelemetry {
   syndicateScore: number;
   pingMs: number;
   networkMode: 'OFFLINE' | 'LAN' | 'ONLINE';
+  networkStatus: NetworkStatus;
+  networkMessage: string;
   roomLabel: string;
+  isHost: boolean;
   playersOnline: number;
   radioChannel: RadioChannel;
   pttActive: boolean;
   gpsLabel: string;
   bodycamOn: boolean;
   cameraMode: CameraMode;
+  cameraManualActive: boolean;
   timeOfDay: TimeOfDay;
   operatorClass: OperatorClass;
   inVehicle: boolean;
@@ -172,12 +188,14 @@ export interface HudTelemetry {
   nitroOrWater: number; // 0..100
   integrity: number; // 0..100
   hp: number; // 0..100
+  damageFlash: number; // 0..1
   sirenOn: boolean;
   isDrifting: boolean;
   animState: CharacterAnimState;
   playerX: number;
   playerZ: number;
   playerYaw: number;
+  cameraYaw: number;
   activeObjective: string;
   missionLabel: string;
   missionProgressText: string;

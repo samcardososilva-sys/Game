@@ -52,12 +52,12 @@ function buildSculptedTorsoGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.155, -0.21), // waist
     new THREE.Vector2(0.165, -0.10), // lower abdomen
     new THREE.Vector2(0.195, 0.06), // ribcage
-    new THREE.Vector2(0.225, 0.20), // broad chest / shoulders
-    new THREE.Vector2(0.185, 0.28), // trapezius
+    new THREE.Vector2(0.228, 0.20), // broad chest / shoulders
+    new THREE.Vector2(0.188, 0.28), // trapezius
     new THREE.Vector2(0.075, 0.31), // collar opening
     new THREE.Vector2(0.01, 0.315),
   ];
-  const geo = new THREE.LatheGeometry(pts, 16);
+  const geo = new THREE.LatheGeometry(pts, 18);
   geo.scale(1.16, 1.0, 0.72); // anatomic width > depth
   geo.computeVertexNormals();
   return geo;
@@ -66,38 +66,48 @@ function buildSculptedTorsoGeometry(): THREE.BufferGeometry {
 function buildSculptedHelmetGeometry(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.135, -0.02),
-    new THREE.Vector2(0.145, 0.04),
+    new THREE.Vector2(0.147, 0.04),
     new THREE.Vector2(0.138, 0.10),
     new THREE.Vector2(0.105, 0.155),
     new THREE.Vector2(0.045, 0.18),
     new THREE.Vector2(0.005, 0.185),
   ];
-  const geo = new THREE.LatheGeometry(pts, 16);
+  const geo = new THREE.LatheGeometry(pts, 18);
   geo.scale(1.02, 1.0, 1.12);
   geo.computeVertexNormals();
   return geo;
 }
 
 const ORGANIC_GEOS = {
-  pelvis: new THREE.CapsuleGeometry(0.155, 0.14, 6, 12),
+  pelvis: new THREE.CapsuleGeometry(0.155, 0.14, 6, 14),
   torso: buildSculptedTorsoGeometry(),
+  collar: new THREE.TorusGeometry(0.095, 0.024, 8, 16),
+  belt: new THREE.CylinderGeometry(0.182, 0.182, 0.055, 16),
+  buckle: new THREE.BoxGeometry(0.068, 0.048, 0.026),
+  zipper: new THREE.CapsuleGeometry(0.008, 0.42, 3, 6),
   neck: new THREE.CylinderGeometry(0.056, 0.068, 0.12, 12),
-  head: new THREE.SphereGeometry(0.118, 16, 14),
-  jaw: new THREE.SphereGeometry(0.088, 12, 10),
+  head: new THREE.SphereGeometry(0.118, 18, 16),
+  jaw: new THREE.SphereGeometry(0.088, 14, 10),
+  nose: new THREE.ConeGeometry(0.018, 0.048, 8),
+  ear: new THREE.SphereGeometry(0.024, 8, 8),
+  brow: new THREE.CapsuleGeometry(0.008, 0.036, 3, 6),
   eye: new THREE.SphereGeometry(0.015, 8, 8),
-  shoulderCap: new THREE.SphereGeometry(0.072, 10, 10),
-  upperArm: new THREE.CapsuleGeometry(0.052, 0.20, 5, 10),
-  foreArm: new THREE.CapsuleGeometry(0.044, 0.19, 5, 10),
+  shoulderCap: new THREE.SphereGeometry(0.072, 12, 10),
+  upperArm: new THREE.CapsuleGeometry(0.052, 0.20, 6, 12),
+  foreArm: new THREE.CapsuleGeometry(0.044, 0.19, 6, 12),
+  elbowPad: new THREE.SphereGeometry(0.048, 10, 8),
   hand: new THREE.SphereGeometry(0.046, 10, 8),
   thigh: new THREE.CapsuleGeometry(0.076, 0.27, 6, 12),
   calf: new THREE.CapsuleGeometry(0.060, 0.28, 6, 12),
-  shoe: new THREE.CapsuleGeometry(0.052, 0.14, 5, 10),
+  kneePad: new THREE.SphereGeometry(0.062, 10, 8),
+  shoe: new THREE.CapsuleGeometry(0.052, 0.14, 6, 12),
+  sole: new THREE.CapsuleGeometry(0.056, 0.15, 4, 10),
   helmet: buildSculptedHelmetGeometry(),
-  visor: new THREE.CylinderGeometry(0.132, 0.142, 0.085, 14, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
+  visor: new THREE.CylinderGeometry(0.132, 0.142, 0.085, 16, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
   tank: new THREE.CapsuleGeometry(0.082, 0.32, 6, 12),
-  stripe: new THREE.CylinderGeometry(0.205, 0.198, 0.05, 16),
-  vest: new THREE.CylinderGeometry(0.21, 0.185, 0.34, 16),
-  backpack: new THREE.CapsuleGeometry(0.135, 0.22, 6, 10),
+  stripe: new THREE.CylinderGeometry(0.206, 0.198, 0.05, 16),
+  vest: new THREE.CylinderGeometry(0.212, 0.186, 0.34, 16),
+  backpack: new THREE.CapsuleGeometry(0.135, 0.22, 6, 12),
   radio: new THREE.CapsuleGeometry(0.025, 0.06, 4, 8),
   hose: new THREE.CylinderGeometry(0.032, 0.042, 0.68, 10),
   hair: new THREE.SphereGeometry(0.122, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
@@ -105,20 +115,32 @@ const ORGANIC_GEOS = {
 
 ORGANIC_GEOS.pelvis.rotateZ(Math.PI / 2);
 ORGANIC_GEOS.pelvis.scale(1.0, 0.85, 0.78);
+ORGANIC_GEOS.belt.scale(1.08, 1.0, 0.76);
+ORGANIC_GEOS.collar.rotateX(Math.PI / 2);
+ORGANIC_GEOS.brow.rotateZ(Math.PI / 2);
 ORGANIC_GEOS.shoe.rotateX(Math.PI / 2);
 ORGANIC_GEOS.shoe.scale(1.0, 0.72, 1.0);
+ORGANIC_GEOS.sole.rotateX(Math.PI / 2);
+ORGANIC_GEOS.sole.scale(1.02, 0.28, 1.02);
 ORGANIC_GEOS.stripe.scale(1.16, 1.0, 0.73);
 ORGANIC_GEOS.vest.scale(1.16, 1.0, 0.76);
 ORGANIC_GEOS.backpack.scale(1.08, 1.0, 0.68);
+ORGANIC_GEOS.kneePad.scale(0.95, 1.05, 0.62);
+ORGANIC_GEOS.elbowPad.scale(0.92, 1.0, 0.78);
 
-const BOOT_MAT = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.78, metalness: 0.12 });
-const EYE_MAT = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25 });
+const BOOT_MAT = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.72, metalness: 0.16 });
+const SOLE_MAT = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.92, metalness: 0.05 });
+const BELT_MAT = new THREE.MeshStandardMaterial({ color: 0x14171f, roughness: 0.6, metalness: 0.24 });
+const BUCKLE_MAT = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.22, metalness: 0.88 });
+const PAD_MAT = new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.56, metalness: 0.22 });
+const EYE_MAT = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 });
+const BROW_MAT = new THREE.MeshStandardMaterial({ color: 0x1c1613, roughness: 0.9 });
 const VISOR_MAT = new THREE.MeshStandardMaterial({
   color: 0x38bdf8,
-  metalness: 0.72,
-  roughness: 0.16,
+  metalness: 0.78,
+  roughness: 0.14,
   transparent: true,
-  opacity: 0.78,
+  opacity: 0.8,
   side: THREE.DoubleSide,
 });
 
@@ -131,7 +153,7 @@ function getSkinMaterial(tintHex?: number): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color: tintHex ?? 0xffffff,
     map: sharedTextures?.skinTone ?? null,
-    roughness: 0.68,
+    roughness: 0.66,
     metalness: 0.04,
   });
 }
@@ -147,7 +169,7 @@ function createClassMats(opClass: OperatorClass) {
           metalness: 0.08,
         }),
         pants: new THREE.MeshStandardMaterial({ color: 0x1e1d1b, roughness: 0.8 }),
-        helmet: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.28 }),
+        helmet: new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.24, metalness: 0.34 }),
         accent: new THREE.MeshStandardMaterial({
           color: 0xd9f99d,
           emissive: 0xa3e635,
@@ -160,11 +182,11 @@ function createClassMats(opClass: OperatorClass) {
         suit: new THREE.MeshStandardMaterial({
           map: sharedTextures?.fabricPolice ?? null,
           color: 0x163154,
-          roughness: 0.64,
-          metalness: 0.1,
+          roughness: 0.62,
+          metalness: 0.12,
         }),
-        pants: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.76 }),
-        helmet: new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.38, metalness: 0.25 }),
+        pants: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.74 }),
+        helmet: new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.34, metalness: 0.3 }),
         accent: new THREE.MeshStandardMaterial({
           color: 0x38bdf8,
           emissive: 0x0284c7,
@@ -178,11 +200,11 @@ function createClassMats(opClass: OperatorClass) {
         suit: new THREE.MeshStandardMaterial({
           map: sharedTextures?.fabricUrban ?? null,
           color: 0x2b2d33,
-          roughness: 0.74,
-          metalness: 0.1,
+          roughness: 0.72,
+          metalness: 0.12,
         }),
-        pants: new THREE.MeshStandardMaterial({ color: 0x364334, roughness: 0.84 }),
-        helmet: new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 }),
+        pants: new THREE.MeshStandardMaterial({ color: 0x364334, roughness: 0.82 }),
+        helmet: new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.86 }),
         accent: new THREE.MeshStandardMaterial({
           color: 0x10b981,
           emissive: 0x059669,
@@ -224,6 +246,14 @@ export function createArticulatedCharacter(
   pelvisMesh.castShadow = true;
   hips.add(pelvisMesh);
 
+  // Tactical belt + metallic buckle
+  const beltMesh = new THREE.Mesh(ORGANIC_GEOS.belt, BELT_MAT);
+  beltMesh.position.y = 0.095;
+  hips.add(beltMesh);
+  const buckleMesh = new THREE.Mesh(ORGANIC_GEOS.buckle, BUCKLE_MAT);
+  buckleMesh.position.set(0, 0.095, 0.142);
+  hips.add(buckleMesh);
+
   // Spine -> Torso
   const spine = new THREE.Group();
   spine.position.y = 0.12;
@@ -238,10 +268,19 @@ export function createArticulatedCharacter(
   torsoMesh.receiveShadow = true;
   torso.add(torsoMesh);
 
+  // Sculpted jacket collar + front zipper trim
+  const collarMesh = new THREE.Mesh(ORGANIC_GEOS.collar, jacketMat);
+  collarMesh.position.y = 0.285;
+  torso.add(collarMesh);
+
+  const zipperMesh = new THREE.Mesh(ORGANIC_GEOS.zipper, BUCKLE_MAT);
+  zipperMesh.position.set(0, 0.04, 0.165);
+  torso.add(zipperMesh);
+
   const gearGroup = new THREE.Group();
   torso.add(gearGroup);
 
-  // Neck + Sculpted Head (with jaw, eyes, hair/helmet pivot)
+  // Neck + Sculpted Head (jaw, nose, ears, eyebrows, eyes, hair/helmet pivot)
   const neck = new THREE.Group();
   neck.position.y = 0.31;
   torso.add(neck);
@@ -264,12 +303,36 @@ export function createArticulatedCharacter(
   jawMesh.scale.set(0.9, 0.78, 0.95);
   head.add(jawMesh);
 
+  const noseMesh = new THREE.Mesh(ORGANIC_GEOS.nose, skinMat);
+  noseMesh.position.set(0, 0.068, 0.122);
+  noseMesh.rotation.x = Math.PI * 0.42;
+  head.add(noseMesh);
+
+  const earL = new THREE.Mesh(ORGANIC_GEOS.ear, skinMat);
+  earL.position.set(0.11, 0.074, 0.004);
+  earL.scale.set(0.55, 1.15, 0.75);
+  head.add(earL);
+
+  const earR = new THREE.Mesh(ORGANIC_GEOS.ear, skinMat);
+  earR.position.set(-0.11, 0.074, 0.004);
+  earR.scale.set(0.55, 1.15, 0.75);
+  head.add(earR);
+
   const eyeL = new THREE.Mesh(ORGANIC_GEOS.eye, EYE_MAT);
   eyeL.position.set(0.038, 0.09, 0.106);
   head.add(eyeL);
   const eyeR = new THREE.Mesh(ORGANIC_GEOS.eye, EYE_MAT);
   eyeR.position.set(-0.038, 0.09, 0.106);
   head.add(eyeR);
+
+  const browL = new THREE.Mesh(ORGANIC_GEOS.brow, BROW_MAT);
+  browL.position.set(0.038, 0.114, 0.107);
+  browL.rotation.z = -0.08;
+  head.add(browL);
+  const browR = new THREE.Mesh(ORGANIC_GEOS.brow, BROW_MAT);
+  browR.position.set(-0.038, 0.114, 0.107);
+  browR.rotation.z = 0.08;
+  head.add(browR);
 
   const headGearGroup = new THREE.Group();
   headGearGroup.position.y = 0.06;
@@ -283,7 +346,7 @@ export function createArticulatedCharacter(
   defaultHair.position.set(0, 0.04, -0.01);
   headGearGroup.add(defaultHair);
 
-  // Organic arms: shoulder -> cap -> upperArm -> elbow -> foreArm -> hand
+  // Organic arms: shoulder -> cap -> upperArm -> elbow -> elbowPad -> foreArm -> hand
   const makeArm = (side: number) => {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * 0.255, 0.22, 0);
@@ -301,6 +364,10 @@ export function createArticulatedCharacter(
     elbow.position.y = -0.29;
     shoulder.add(elbow);
 
+    const elbowPad = new THREE.Mesh(ORGANIC_GEOS.elbowPad, PAD_MAT);
+    elbowPad.position.set(0, 0, -0.025);
+    elbow.add(elbowPad);
+
     const fore = new THREE.Mesh(ORGANIC_GEOS.foreArm, jacketMat);
     fore.position.y = -0.14;
     fore.castShadow = true;
@@ -314,12 +381,12 @@ export function createArticulatedCharacter(
     handMesh.scale.set(0.88, 1.15, 0.72);
     hand.add(handMesh);
 
-    return { shoulder, cap, upper, elbow, fore, hand };
+    return { shoulder, cap, upper, elbow, elbowPad, fore, hand };
   };
   const leftArm = makeArm(1);
   const rightArm = makeArm(-1);
 
-  // Organic legs: hip -> thigh -> knee -> calf -> foot/shoe
+  // Organic legs: hip -> thigh -> knee -> kneePad -> calf -> foot/boot + sculpted sole
   const makeLeg = (side: number) => {
     const hip = new THREE.Group();
     hip.position.set(side * 0.115, -0.04, 0);
@@ -334,6 +401,10 @@ export function createArticulatedCharacter(
     knee.position.y = -0.43;
     hip.add(knee);
 
+    const kneePad = new THREE.Mesh(ORGANIC_GEOS.kneePad, PAD_MAT);
+    kneePad.position.set(0, 0, 0.048);
+    knee.add(kneePad);
+
     const calf = new THREE.Mesh(ORGANIC_GEOS.calf, pantsMat);
     calf.position.y = -0.21;
     calf.castShadow = true;
@@ -344,11 +415,15 @@ export function createArticulatedCharacter(
     knee.add(foot);
 
     const shoe = new THREE.Mesh(ORGANIC_GEOS.shoe, BOOT_MAT);
-    shoe.position.set(0, -0.015, 0.055);
+    shoe.position.set(0, -0.012, 0.055);
     shoe.castShadow = true;
     foot.add(shoe);
 
-    return { hip, thigh, knee, calf, foot };
+    const sole = new THREE.Mesh(ORGANIC_GEOS.sole, SOLE_MAT);
+    sole.position.set(0, -0.042, 0.056);
+    foot.add(sole);
+
+    return { hip, thigh, knee, kneePad, calf, foot };
   };
   const leftLeg = makeLeg(1);
   const rightLeg = makeLeg(-1);
@@ -365,6 +440,7 @@ export function createArticulatedCharacter(
 
   const applySuitMats = (suit: THREE.MeshStandardMaterial, pants: THREE.MeshStandardMaterial) => {
     torsoMesh.material = suit;
+    collarMesh.material = suit;
     pelvisMesh.material = pants;
     leftArm.cap.material = suit;
     leftArm.upper.material = suit;
@@ -416,6 +492,10 @@ export function createArticulatedCharacter(
       applySuitMats(mats.suit, mats.pants);
       gearGroup.clear();
       headGearGroup.clear();
+      leftArm.elbowPad.visible = true;
+      rightArm.elbowPad.visible = true;
+      leftLeg.kneePad.visible = true;
+      rightLeg.kneePad.visible = true;
 
       if (opClass === 'BOMBEIRO') {
         const s1 = new THREE.Mesh(ORGANIC_GEOS.stripe, mats.accent);
@@ -426,7 +506,7 @@ export function createArticulatedCharacter(
         gearGroup.add(s2);
         const tank = new THREE.Mesh(
           ORGANIC_GEOS.tank,
-          new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.6, roughness: 0.25 })
+          new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.65, roughness: 0.22 })
         );
         tank.position.set(0, 0.04, -0.21);
         gearGroup.add(tank);
@@ -439,7 +519,7 @@ export function createArticulatedCharacter(
       } else if (opClass === 'POLICIAL') {
         const vest = new THREE.Mesh(
           ORGANIC_GEOS.vest,
-          new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.52, metalness: 0.18 })
+          new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.48, metalness: 0.2 })
         );
         vest.position.y = 0.05;
         gearGroup.add(vest);
@@ -482,10 +562,17 @@ export function createArticulatedCharacter(
       const sMat = new THREE.MeshStandardMaterial({ color: jacketHex, roughness: 0.76 });
       const pMat = new THREE.MeshStandardMaterial({ color: pantsHex, roughness: 0.84 });
       applySuitMats(sMat, pMat);
+      leftArm.elbowPad.visible = false;
+      rightArm.elbowPad.visible = false;
+      leftLeg.kneePad.visible = false;
+      rightLeg.kneePad.visible = false;
       if (skinHex !== undefined) {
         const sk = getSkinMaterial(skinHex);
         headMesh.material = sk;
         jawMesh.material = sk;
+        noseMesh.material = sk;
+        earL.material = sk;
+        earR.material = sk;
         neckMesh.material = sk;
       }
     },
@@ -534,7 +621,6 @@ export function createArticulatedCharacter(
         hips.position.y = 0.60;
         spine.rotation.x = 0.08;
         torso.rotation.set(0.10, 0, 0);
-        // Hands forward gripping & rotating with steering wheel
         leftArm.shoulder.rotation.set(-1.12 - steerAngle * 0.28, 0.24, 0.14);
         leftArm.elbow.rotation.x = -0.45;
         rightArm.shoulder.rotation.set(-1.12 + steerAngle * 0.28, -0.24, -0.14);

@@ -6,6 +6,7 @@ import {
   MenuTab,
   MissionDef,
   MusicState,
+  NetworkStatus,
   OnlineRoomInfo,
   OperatorClass,
   TimeOfDay,
@@ -24,6 +25,11 @@ interface MenuSystemProps {
   completedMissionIds: Set<number>;
   unlockedPhase: number;
   credits: number;
+  networkMode: 'OFFLINE' | 'LAN' | 'ONLINE';
+  networkStatus: NetworkStatus;
+  networkMessage: string;
+  activeRoomCode: string;
+  isHost: boolean;
   onlineRooms: OnlineRoomInfo[];
   joinRequests: JoinRequest[];
   waitingApproval: boolean;
@@ -34,16 +40,31 @@ interface MenuSystemProps {
   onConnectLan: (roomCode: string, asHost: boolean) => void;
   onHostOnline: (roomCode: string, roomName: string) => void;
   onRequestJoinOnline: (roomCode: string, playerName: string) => void;
+  onCopyInvite: () => Promise<boolean>;
+  onReconnectNetwork: () => void;
+  onDisconnectNetwork: () => void;
   onApproveJoin: (requestId: string) => void;
   onDenyJoin: (requestId: string) => void;
   onSimulateJoinRequest: () => void;
   onPickMusicFolder: (files: FileList | null) => void;
+  onPickMusicFiles: (files: FileList | null) => void;
+  onTryOpenFolderFSAPI: () => Promise<boolean>;
+  onClearMusicError: () => void;
   onMusicPrev: () => void;
   onMusicToggle: () => void;
   onMusicNext: () => void;
   onMusicVolume: (vol: number) => void;
   onMusicMute: () => void;
 }
+
+const STATUS_BADGE: Record<NetworkStatus, { label: string; cls: string }> = {
+  IDLE: { label: 'OFFLINE', cls: 'net-idle' },
+  CONNECTING: { label: 'CONECTANDO...', cls: 'net-connecting' },
+  CONNECTED: { label: 'CONECTADO', cls: 'net-connected' },
+  RECONNECTING: { label: 'RECONECTANDO...', cls: 'net-connecting' },
+  FALLBACK_LOCAL: { label: 'FALLBACK LOCAL', cls: 'net-fallback' },
+  ERROR: { label: 'ERRO DE REDE', cls: 'net-error' },
+};
 
 export const MenuSystem: React.FC<MenuSystemProps> = ({
   activeTab,
@@ -58,6 +79,11 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   completedMissionIds,
   unlockedPhase,
   credits,
+  networkMode,
+  networkStatus,
+  networkMessage,
+  activeRoomCode,
+  isHost,
   onlineRooms,
   joinRequests,
   waitingApproval,
@@ -68,10 +94,16 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   onConnectLan,
   onHostOnline,
   onRequestJoinOnline,
+  onCopyInvite,
+  onReconnectNetwork,
+  onDisconnectNetwork,
   onApproveJoin,
   onDenyJoin,
   onSimulateJoinRequest,
   onPickMusicFolder,
+  onPickMusicFiles,
+  onTryOpenFolderFSAPI,
+  onClearMusicError,
   onMusicPrev,
   onMusicToggle,
   onMusicNext,
@@ -83,22 +115,86 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   const [onlineCode, setOnlineCode] = useState('ON-2026');
   const [onlineName, setOnlineName] = useState('Porto Velho Tático');
   const [playerName, setPlayerName] = useState('OPERADOR');
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
 
   const phaseMissions = missions.filter((m) => m.phase === selectedPhase);
+  const isBusyConnecting = networkStatus === 'CONNECTING' || networkStatus === 'RECONNECTING';
+  const badge = STATUS_BADGE[networkStatus];
+
+  const handleCopy = async () => {
+    const ok = await onCopyInvite();
+    setCopiedMsg(ok ? 'Convite copiado!' : 'Copie manualmente o código: ' + activeRoomCode);
+    window.setTimeout(() => setCopiedMsg(null), 2400);
+  };
+
+  const handleOpenFolderClick = async () => {
+    const handled = await onTryOpenFolderFSAPI();
+    if (!handled) {
+      folderInputRef.current?.click();
+    }
+  };
+
+  const renderRoomStatusCard = () => (
+    <div className="net-status-card">
+      <div className="net-status-top">
+        <span className={`net-status-pill ${badge.cls}`}>{badge.label}</span>
+        {networkMode !== 'OFFLINE' && (
+          <span className="room-code-badge">
+            SALA: <strong>{activeRoomCode}</strong> ({isHost ? 'HOST' : 'CONVIDADO'})
+          </span>
+        )}
+      </div>
+      <div className="net-status-msg">{networkMessage}</div>
+      {copiedMsg && <div className="copied-hint">✅ {copiedMsg}</div>}
+      {networkMode !== 'OFFLINE' && (
+        <div className="pill-row" style={{ marginTop: 6 }}>
+          <button className="pill-btn active-sky" onClick={handleCopy}>
+            📋 COPIAR CONVITE
+          </button>
+          <button className="pill-btn" onClick={onReconnectNetwork} disabled={isBusyConnecting}>
+            🔄 RECONECTAR
+          </button>
+          <button className="pill-btn active-fire" onClick={onDisconnectNetwork}>
+            ✖ DESCONECTAR
+          </button>
+          <button className="pill-btn active-runner" onClick={onStartFree}>
+            ▶ ENTRAR EM 3D
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="lobby-overlay">
-      {/* Hidden Folder Picker Input for Local Phone Music */}
+      {/* Folder picker fallback (WebKit / Chromium desktop) */}
       <input
         ref={folderInputRef}
         type="file"
         multiple
         accept="audio/*"
         style={{ display: 'none' }}
-        // @ts-expect-error webkitdirectory is supported by Chromium / Android WebView
+        // @ts-expect-error webkitdirectory supported by Chromium
         webkitdirectory="true"
-        onChange={(e) => onPickMusicFolder(e.target.files)}
+        onChange={(e) => {
+          onPickMusicFolder(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      {/* Universal Multi-Audio Picker (Web mobile + Android WebView SAF OnShowFileChooser!) */}
+      <input
+        ref={filesInputRef}
+        type="file"
+        multiple
+        accept="audio/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          onPickMusicFiles(e.target.files);
+          e.target.value = '';
+        }}
       />
 
       <div className="lobby-panel menu-wide">
@@ -108,7 +204,9 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
               <span className="brand-title">PROTOCOLO CINZA</span>
               <span className="brand-badge">3D GTA</span>
             </div>
-            <div className="brand-sub">PORTO VELHO DO SUL • {credits} CR • {completedMissionIds.size}/120 MISSÕES</div>
+            <div className="brand-sub">
+              PORTO VELHO DO SUL • {credits} CR • {completedMissionIds.size}/120 MISSÕES
+            </div>
           </div>
           {activeTab !== 'HOME' && (
             <button className="mini-back-btn" onClick={() => setActiveTab('HOME')}>
@@ -224,32 +322,40 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
         {/* WI-FI LAN */}
         {activeTab === 'LAN' && (
           <div className="menu-body">
-            <div className="section-label">CONEXÃO DIRETA WI-FI DOMÉSTICO (WEBRTC + BROADCAST FALLBACK)</div>
+            <div className="section-label">CONEXÃO DIRETA WI-FI LOCAL (WEBRTC P2P + CANAL LOCAL)</div>
             <input
               className="lan-input"
               value={lanRoom}
               onChange={(e) => setLanRoom(e.target.value.toUpperCase())}
-              placeholder="Código da sala ou IP LAN (ex.: PV-7777)"
+              placeholder="Código da sala (ex.: PV-7777)"
               maxLength={24}
             />
-            <div className="pill-row" style={{ marginTop: 8 }}>
-              <button className="cta-start" style={{ flex: 1 }} onClick={() => onConnectLan(lanRoom, true)}>
-                CRIAR SALA LAN (HOST)
+            <div className="pill-row" style={{ marginTop: 6 }}>
+              <button
+                className="cta-start"
+                style={{ flex: 1 }}
+                disabled={isBusyConnecting}
+                onClick={() => onConnectLan(lanRoom, true)}
+              >
+                {isBusyConnecting ? 'CRIANDO...' : 'CRIAR SALA LAN (HOST)'}
               </button>
-              <button className="menu-action-btn" style={{ flex: 1 }} onClick={() => onConnectLan(lanRoom, false)}>
+              <button
+                className="menu-action-btn"
+                style={{ flex: 1 }}
+                disabled={isBusyConnecting}
+                onClick={() => onConnectLan(lanRoom, false)}
+              >
                 ENTRAR NA SALA LAN
               </button>
             </div>
-            <div className="info-note">
-              Todos os jogadores conectados na mesma sala veem o personagem 3D exato, animações (andar, correr, socar, roubar/entrar e dirigir veículos) e colisões em tempo real.
-            </div>
+            {renderRoomStatusCard()}
           </div>
         )}
 
         {/* ONLINE + HOST APPROVAL */}
         {activeTab === 'ONLINE' && (
           <div className="menu-body">
-            <div className="section-label">CRIAR SALA ONLINE (EXIGE APROVAÇÃO DO HOST)</div>
+            <div className="section-label">CRIAR SALA ONLINE (WEBRTC + WEBSOCKET + APROVAÇÃO DO HOST)</div>
             <div className="pill-row">
               <input
                 className="lan-input"
@@ -266,14 +372,21 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
                 placeholder="Código"
               />
             </div>
-            <div className="pill-row" style={{ marginTop: 6 }}>
-              <button className="cta-start" style={{ flex: 1 }} onClick={() => onHostOnline(onlineCode, onlineName)}>
-                CRIAR COMO HOST
+            <div className="pill-row" style={{ marginTop: 4 }}>
+              <button
+                className="cta-start"
+                style={{ flex: 1 }}
+                disabled={isBusyConnecting}
+                onClick={() => onHostOnline(onlineCode, onlineName)}
+              >
+                {isBusyConnecting ? 'CONECTANDO...' : 'CRIAR COMO HOST'}
               </button>
               <button className="pill-btn active-sky" onClick={onSimulateJoinRequest}>
-                TESTAR ALERTA APROVAÇÃO
+                TESTAR ALERTA
               </button>
             </div>
+
+            {renderRoomStatusCard()}
 
             {joinRequests.length > 0 && (
               <div className="approval-box">
@@ -298,16 +411,16 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
               </div>
             )}
 
-            <div className="section-label" style={{ marginTop: 8 }}>SALAS ONLINE DISPONÍVEIS</div>
+            <div className="section-label" style={{ marginTop: 6 }}>SALAS ONLINE DISPONÍVEIS</div>
             <input
               className="lan-input"
               value={playerName}
               onChange={(e) => setPlayerName(e.target.value)}
               placeholder="Seu apelido"
-              style={{ marginBottom: 6 }}
+              style={{ marginBottom: 4 }}
             />
             {waitingApproval && <div className="info-note" style={{ color: '#facc15' }}>⏳ {approvalStatus}</div>}
-            <div className="mission-list" style={{ maxHeight: 112 }}>
+            <div className="mission-list" style={{ maxHeight: 96 }}>
               {onlineRooms.map((r) => (
                 <div key={r.id} className="mission-card">
                   <div style={{ flex: 1 }}>
@@ -322,6 +435,7 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
                   <button
                     className="pill-btn active-police"
                     style={{ flex: 'none', minWidth: 86 }}
+                    disabled={isBusyConnecting}
                     onClick={() => onRequestJoinOnline(r.id, playerName)}
                   >
                     PEDIR ENTRADA
@@ -357,7 +471,10 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
               </button>
             </div>
             <div className="info-note">
-              Frota disponível nas ruas para dirigir ou roubar: <strong>Viatura SUV</strong>, <strong>Caminhão de Bombeiros</strong>, <strong>Cupê Esportivo</strong>, <strong>Sedã Civil</strong>, <strong>Caminhão de Carga</strong> e <strong>Ônibus Urbano</strong> — todos com interior 3D e volante funcional!
+              Frota disponível nas ruas para dirigir ou roubar: <strong>Viatura SUV</strong>,{' '}
+              <strong>Caminhão de Bombeiros</strong>, <strong>Cupê Esportivo</strong>, <strong>Sedã Civil</strong>,{' '}
+              <strong>Caminhão de Carga</strong> e <strong>Ônibus Urbano</strong> — todos com pintura automotiva,
+              interior 3D e volante funcional!
             </div>
             <button className="cta-start" onClick={onStartFree}>
               ▶ SAIR DA GARAGEM EM 3D
@@ -365,24 +482,52 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
           </div>
         )}
 
-        {/* LOCAL FOLDER MUSIC PLAYER */}
+        {/* LOCAL FOLDER & FILES MUSIC PLAYER */}
         {activeTab === 'MUSICA' && (
           <div className="menu-body">
-            <div className="section-label">PASTA DE MÚSICAS DO CELULAR ({musicState.folderName})</div>
-            <button className="cta-start" onClick={() => folderInputRef.current?.click()}>
-              📂 ESCOLHER PASTA DE MÚSICAS
-            </button>
+            <div className="section-label">
+              MÚSICA DO DISPOSITIVO ({musicState.folderName})
+            </div>
+            <div className="pill-row">
+              <button className="cta-start" style={{ flex: 1 }} onClick={() => filesInputRef.current?.click()}>
+                🎵 ESCOLHER ÁUDIOS (APK / CELULAR)
+              </button>
+              <button className="menu-action-btn" style={{ flex: 1 }} onClick={handleOpenFolderClick}>
+                📂 ABRIR PASTA (NAVEGADOR)
+              </button>
+            </div>
+            {musicState.isLoading && (
+              <div className="info-note" style={{ color: '#38bdf8' }}>
+                ⏳ Carregando faixas de áudio...
+              </div>
+            )}
+            {musicState.errorMessage && (
+              <div className="error-inline">
+                <span>⚠️ {musicState.errorMessage}</span>
+                <button className="pill-btn" style={{ flex: 'none', minWidth: 28 }} onClick={onClearMusicError}>
+                  OK
+                </button>
+              </div>
+            )}
             <div className="music-box">
               <div className="mission-title">
-                🎵 {musicState.currentTitle} ({musicState.tracksCount > 0 ? `${musicState.currentIndex + 1}/${musicState.tracksCount}` : '0'})
+                🎵 {musicState.currentTitle} (
+                {musicState.tracksCount > 0 ? `${musicState.currentIndex + 1}/${musicState.tracksCount}` : '0'})
               </div>
               <div className="pill-row" style={{ marginTop: 6 }}>
-                <button className="pill-btn" onClick={onMusicPrev}>⏮ ANT</button>
+                <button className="pill-btn" onClick={onMusicPrev}>
+                  ⏮ ANT
+                </button>
                 <button className="pill-btn active-sky" onClick={onMusicToggle}>
                   {musicState.isPlaying ? '⏸ PAUSAR' : '▶ TOCAR'}
                 </button>
-                <button className="pill-btn" onClick={onMusicNext}>⏭ PULAR</button>
-                <button className={`pill-btn ${musicState.muted ? 'active-fire' : ''}`} onClick={onMusicMute}>
+                <button className="pill-btn" onClick={onMusicNext}>
+                  ⏭ PULAR
+                </button>
+                <button
+                  className={`pill-btn ${musicState.muted ? 'active-fire' : ''}`}
+                  onClick={onMusicMute}
+                >
                   {musicState.muted ? '🔇 MUDO' : '🔊 SOM'}
                 </button>
               </div>
@@ -405,7 +550,7 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
         {/* SETTINGS */}
         {activeTab === 'CONFIG' && (
           <div className="menu-body">
-            <div className="section-label">GRÁFICOS &amp; FPS</div>
+            <div className="section-label">GRÁFICOS, FPS &amp; MINIMAPA</div>
             <div className="pill-row">
               {(['BAIXO', 'MEDIO', 'ALTO'] as GraphicsQuality[]).map((q) => (
                 <button
@@ -425,6 +570,20 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
                   {fps} FPS
                 </button>
               ))}
+            </div>
+            <div className="pill-row">
+              <button
+                className={`pill-btn ${settings.minimapRotate ? 'active-sky' : ''}`}
+                onClick={() => onUpdateSettings({ minimapRotate: true })}
+              >
+                🧭 MINIMAPA: SEGUIR (ROTATIVO)
+              </button>
+              <button
+                className={`pill-btn ${!settings.minimapRotate ? 'active-sky' : ''}`}
+                onClick={() => onUpdateSettings({ minimapRotate: false })}
+              >
+                🗺️ MINIMAPA: NORTE FIXO
+              </button>
             </div>
             <div className="slider-row">
               <span>Sensibilidade 360°</span>

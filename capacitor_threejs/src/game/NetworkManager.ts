@@ -2,6 +2,7 @@ import {
   CharacterAnimState,
   JoinRequest,
   LanPeerState,
+  NetworkStatus,
   OnlineRoomInfo,
   OperatorClass,
   RadioChannel,
@@ -9,24 +10,37 @@ import {
 } from './types';
 
 interface SyncPacket {
-  type: 'STATE' | 'PING' | 'PONG' | 'JOIN_REQUEST' | 'JOIN_APPROVED' | 'JOIN_DENIED' | 'ROOM_LIST';
+  type:
+    | 'STATE'
+    | 'PING'
+    | 'PONG'
+    | 'JOIN_REQUEST'
+    | 'JOIN_APPROVED'
+    | 'JOIN_DENIED'
+    | 'ROOM_LIST'
+    | 'RTC_OFFER'
+    | 'RTC_ANSWER'
+    | 'RTC_ICE';
   senderId: string;
+  targetPlayerId?: string;
   ts: number;
   room: string;
   channel?: RadioChannel;
   state?: LanPeerState;
   request?: JoinRequest;
-  targetPlayerId?: string;
   rooms?: OnlineRoomInfo[];
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
 }
 
 export type NetworkMode = 'OFFLINE' | 'LAN' | 'ONLINE';
 
 /**
- * Dual Multiplayer Engine:
- * 1) LAN (Wi-Fi Local): WebRTC DataChannel + AudioTrack (PTT / Shared DJ Music) + BroadcastChannel fallback.
- * 2) Online (Internet): Configurable WebSocket signaling with mandatory Host Approval (APROVAR / RECUSAR).
- * Also maintains autonomous AI bots so Porto Velho stays lively even offline.
+ * Dual Multiplayer Engine with explicit NetworkStatus state machine:
+ * 1) LAN (Wi-Fi Local / abas no mesmo navegador): WebRTC DataChannel + AudioTrack (DJ/PTT)
+ *    with real SDP/ICE signaling over BroadcastChannel + automatic local fallback notice.
+ * 2) Online (Internet): Configurable WebSocket signaling with exponential reconnect backoff,
+ *    explicit FALLBACK_LOCAL messaging if unreachable, and Host Approval (APROVAR / RECUSAR).
  */
 export class NetworkManager {
   readonly localId: string;
@@ -35,6 +49,14 @@ export class NetworkManager {
   isHost = true;
   radioChannel: RadioChannel = 'ESQUADRA';
   wsUrl = 'wss://echo.websocket.events';
+
+  private status: NetworkStatus = 'IDLE';
+  private statusMessage = 'Offline — modo local com IA ativa.';
+  private isConnecting = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: number | null = null;
+  private lastWsRoom: string | null = null;
+  private wsEverOpened = false;
 
   private bc: BroadcastChannel | null = null;
   private ws: WebSocket | null = null;
@@ -49,15 +71,43 @@ export class NetworkManager {
   private waitingForApproval = false;
   private approvalStatus: string | null = null;
   private onlineRooms: OnlineRoomInfo[] = [
-    { id: 'BR-SP-01', name: 'Porto Velho Operação Noturna', hostName: 'CMD_SILVA', players: 3, maxPlayers: 12, mode: 'PVPVE', isPrivate: false, pingMs: 28 },
-    { id: 'BR-RO-02', name: 'Docas Drift & Fuga', hostName: 'CORVO_77', players: 5, maxPlayers: 8, mode: 'LIVRE', isPrivate: false, pingMs: 36 },
-    { id: 'BR-RJ-03', name: 'Esquadrão Bombeiro Privado', hostName: 'CAP_LUANA', players: 2, maxPlayers: 6, mode: 'MISSOES', isPrivate: true, pingMs: 42 },
+    {
+      id: 'BR-SP-01',
+      name: 'Porto Velho Operação Noturna',
+      hostName: 'CMD_SILVA',
+      players: 3,
+      maxPlayers: 12,
+      mode: 'PVPVE',
+      isPrivate: false,
+      pingMs: 28,
+    },
+    {
+      id: 'BR-RO-02',
+      name: 'Docas Drift & Fuga',
+      hostName: 'CORVO_77',
+      players: 5,
+      maxPlayers: 8,
+      mode: 'LIVRE',
+      isPrivate: false,
+      pingMs: 36,
+    },
+    {
+      id: 'BR-RJ-03',
+      name: 'Esquadrão Bombeiro Privado',
+      hostName: 'CAP_LUANA',
+      players: 2,
+      maxPlayers: 6,
+      mode: 'MISSOES',
+      isPrivate: true,
+      pingMs: 42,
+    },
   ];
 
   private onJoinRequestCb?: (requests: JoinRequest[]) => void;
   private onApprovalStateCb?: (waiting: boolean, status: string | null, approved: boolean) => void;
   private onRoomsCb?: (rooms: OnlineRoomInfo[]) => void;
   private onRemoteAudioStreamCb?: (stream: MediaStream) => void;
+  private onStatusCb?: (status: NetworkStatus, message: string) => void;
 
   constructor() {
     this.localId = `op-${Math.random().toString(36).slice(2, 8)}`;
@@ -123,16 +173,33 @@ export class NetworkManager {
     ];
   }
 
+  private setStatus(next: NetworkStatus, message: string) {
+    this.status = next;
+    this.statusMessage = message;
+    this.onStatusCb?.(next, message);
+  }
+
+  getStatus(): NetworkStatus {
+    return this.status;
+  }
+
+  getStatusMessage(): string {
+    return this.statusMessage;
+  }
+
   setCallbacks(opts: {
     onJoinRequests?: (requests: JoinRequest[]) => void;
     onApprovalState?: (waiting: boolean, status: string | null, approved: boolean) => void;
     onRooms?: (rooms: OnlineRoomInfo[]) => void;
     onRemoteAudioStream?: (stream: MediaStream) => void;
+    onStatus?: (status: NetworkStatus, message: string) => void;
   }) {
     this.onJoinRequestCb = opts.onJoinRequests;
     this.onApprovalStateCb = opts.onApprovalState;
     this.onRoomsCb = opts.onRooms;
     this.onRemoteAudioStreamCb = opts.onRemoteAudioStream;
+    this.onStatusCb = opts.onStatus;
+    this.onStatusCb?.(this.status, this.statusMessage);
   }
 
   setWsServerUrl(url: string) {
@@ -151,24 +218,77 @@ export class NetworkManager {
     return this.pendingJoinRequests;
   }
 
-  connectLan(roomCode: string, asHost: boolean) {
-    this.disconnect();
-    this.mode = 'LAN';
-    this.isHost = asHost;
-    this.roomCode = (roomCode || 'PV-7777').trim().toUpperCase().slice(0, 24);
-    this.setupBroadcastChannel(this.roomCode);
-    this.setupPeerConnection();
+  getInviteText(): string {
+    const modeLabel = this.mode === 'ONLINE' ? 'ONLINE' : 'LAN';
+    return `Protocolo Cinza: Porto Velho | Modo ${modeLabel} | Sala: ${this.roomCode}`;
   }
 
-  hostOnlineRoom(roomCode: string, roomName: string, operatorClass: OperatorClass) {
-    this.disconnect();
+  connectLan(roomCode: string, asHost: boolean): { ok: boolean; roomCode: string; message: string } {
+    if (this.isConnecting) {
+      return { ok: false, roomCode: this.roomCode, message: 'Conexão já em andamento...' };
+    }
+    const cleanCode = (roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+    const finalCode = cleanCode || `PV-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    this.disconnect(true);
+    this.isConnecting = true;
+    this.mode = 'LAN';
+    this.isHost = asHost;
+    this.roomCode = finalCode;
+    this.setStatus('CONNECTING', `Abrindo canal LAN ${finalCode}...`);
+
+    try {
+      const bcOk = this.setupBroadcastChannel(finalCode);
+      const rtcOk = this.setupPeerConnection(asHost);
+
+      if (asHost && rtcOk) {
+        void this.createAndSendOffer();
+      }
+
+      this.isConnecting = false;
+      if (bcOk || rtcOk) {
+        const role = asHost ? 'HOST criado' : 'Buscando Host';
+        const transport = bcOk && rtcOk ? 'WebRTC + Canal Local' : bcOk ? 'Canal Local' : 'WebRTC P2P';
+        const msg = `LAN ${finalCode} (${role}) — ${transport} pronto. Compartilhe o código ou abra outra aba.`;
+        this.setStatus(asHost ? 'CONNECTED' : 'CONNECTING', msg);
+        // Ping peers immediately so joiner discovers host quickly
+        this.sendRaw({ type: 'PING', senderId: this.localId, ts: Date.now(), room: finalCode });
+        return { ok: true, roomCode: finalCode, message: msg };
+      }
+
+      const fallbackMsg = `LAN ${finalCode} em fallback local (sem suporte a WebRTC/BroadcastChannel neste WebView). IA ativa.`;
+      this.setStatus('FALLBACK_LOCAL', fallbackMsg);
+      return { ok: true, roomCode: finalCode, message: fallbackMsg };
+    } catch (err) {
+      this.isConnecting = false;
+      const errMsg = `Falha ao iniciar LAN: ${err instanceof Error ? err.message : 'erro desconhecido'}`;
+      this.setStatus('ERROR', errMsg);
+      return { ok: false, roomCode: finalCode, message: errMsg };
+    }
+  }
+
+  hostOnlineRoom(
+    roomCode: string,
+    roomName: string,
+    operatorClass: OperatorClass
+  ): { ok: boolean; roomCode: string; message: string } {
+    if (this.isConnecting) {
+      return { ok: false, roomCode: this.roomCode, message: 'Já conectando à sala...' };
+    }
+    const cleanCode = (roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+    const finalCode = cleanCode || `ON-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    this.disconnect(true);
+    this.isConnecting = true;
     this.mode = 'ONLINE';
     this.isHost = true;
-    this.roomCode = (roomCode || 'ON-' + Math.floor(1000 + Math.random() * 9000)).toUpperCase();
+    this.roomCode = finalCode;
+    this.reconnectAttempts = 0;
+
     this.onlineRooms = [
       {
-        id: this.roomCode,
-        name: roomName || `Sala ${this.roomCode}`,
+        id: finalCode,
+        name: (roomName || `Sala ${finalCode}`).trim().slice(0, 40),
         hostName: `HOST-${this.localId.slice(-2).toUpperCase()}`,
         players: 1,
         maxPlayers: 12,
@@ -176,41 +296,59 @@ export class NetworkManager {
         isPrivate: false,
         pingMs: 22,
       },
-      ...this.onlineRooms.filter((r) => r.id !== this.roomCode),
+      ...this.onlineRooms.filter((r) => r.id !== finalCode),
     ];
     this.onRoomsCb?.(this.onlineRooms);
-    this.setupBroadcastChannel(this.roomCode);
-    this.setupWebSocket(this.roomCode);
-    this.setupPeerConnection();
 
-    // Send confirmation state to local tabs
+    this.setupBroadcastChannel(finalCode);
+    this.setupPeerConnection(true);
+    this.setStatus('CONNECTING', `Conectando sala Online ${finalCode} ao servidor de sinalização...`);
+    this.setupWebSocket(finalCode);
+
     this.sendRaw({
       type: 'ROOM_LIST',
       senderId: this.localId,
       ts: Date.now(),
-      room: this.roomCode,
+      room: finalCode,
       rooms: this.onlineRooms,
     });
+    this.isConnecting = false;
     void operatorClass;
+
+    return {
+      ok: true,
+      roomCode: finalCode,
+      message: `Sala Online ${finalCode} criada como HOST. Aguardando sinalização...`,
+    };
   }
 
-  requestJoinOnlineRoom(roomCode: string, playerName: string, operatorClass: OperatorClass) {
-    this.disconnect();
+  requestJoinOnlineRoom(roomCode: string, playerName: string, operatorClass: OperatorClass): boolean {
+    if (this.isConnecting) return false;
+    const finalCode = (roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+    if (!finalCode) {
+      this.setStatus('ERROR', 'Informe um código de sala válido antes de solicitar entrada.');
+      return false;
+    }
+
+    this.disconnect(true);
+    this.isConnecting = true;
     this.mode = 'ONLINE';
     this.isHost = false;
-    this.roomCode = roomCode.trim().toUpperCase();
+    this.roomCode = finalCode;
+    this.reconnectAttempts = 0;
     this.waitingForApproval = true;
-    this.approvalStatus = `Aguardando aprovação do Host na sala ${this.roomCode}...`;
+    this.approvalStatus = `Aguardando aprovação do Host na sala ${finalCode}...`;
     this.onApprovalStateCb?.(true, this.approvalStatus, false);
+    this.setStatus('CONNECTING', this.approvalStatus);
 
-    this.setupBroadcastChannel(this.roomCode);
-    this.setupWebSocket(this.roomCode);
-    this.setupPeerConnection();
+    this.setupBroadcastChannel(finalCode);
+    this.setupPeerConnection(false);
+    this.setupWebSocket(finalCode);
 
     const req: JoinRequest = {
       requestId: `req-${Date.now()}`,
       playerId: this.localId,
-      playerName: playerName.trim() || `OPERADOR-${this.localId.slice(-2).toUpperCase()}`,
+      playerName: (playerName || '').trim() || `OPERADOR-${this.localId.slice(-2).toUpperCase()}`,
       operatorClass,
       ts: Date.now(),
     };
@@ -218,9 +356,28 @@ export class NetworkManager {
       type: 'JOIN_REQUEST',
       senderId: this.localId,
       ts: Date.now(),
-      room: this.roomCode,
+      room: finalCode,
       request: req,
     });
+    this.isConnecting = false;
+    return true;
+  }
+
+  reconnect() {
+    if (this.mode === 'OFFLINE') {
+      this.setStatus('IDLE', 'Offline — crie ou entre em uma sala primeiro.');
+      return;
+    }
+    this.reconnectAttempts = 0;
+    if (this.mode === 'LAN') {
+      this.connectLan(this.roomCode, this.isHost);
+    } else if (this.isHost) {
+      const existing = this.onlineRooms.find((r) => r.id === this.roomCode);
+      this.hostOnlineRoom(this.roomCode, existing?.name || `Sala ${this.roomCode}`, 'POLICIAL');
+    } else {
+      this.setStatus('RECONNECTING', `Reconectando à sala ${this.roomCode}...`);
+      this.setupWebSocket(this.roomCode);
+    }
   }
 
   approveJoinRequest(requestId: string) {
@@ -235,6 +392,9 @@ export class NetworkManager {
       room: this.roomCode,
       targetPlayerId: req.playerId,
     });
+    if (this.pc) {
+      void this.createAndSendOffer(req.playerId);
+    }
   }
 
   denyJoinRequest(requestId: string) {
@@ -251,7 +411,7 @@ export class NetworkManager {
     });
   }
 
-  /** Helper so Host can preview/test the real approval alert flow even without a second device */
+  /** Helper so Host can preview/test the real approval alert flow without a second device */
   simulateIncomingJoinRequest(opClass: OperatorClass = 'CORREDOR') {
     if (!this.isHost) return;
     const req: JoinRequest = {
@@ -265,24 +425,80 @@ export class NetworkManager {
     this.onJoinRequestCb?.([...this.pendingJoinRequests]);
   }
 
-  private setupBroadcastChannel(room: string) {
-    if (typeof BroadcastChannel === 'undefined') return;
+  private setupBroadcastChannel(room: string): boolean {
+    if (typeof BroadcastChannel === 'undefined') return false;
     try {
       this.bc = new BroadcastChannel(`protocolo-cinza-net-${room}`);
       this.bc.onmessage = (ev: MessageEvent<SyncPacket>) => this.handlePacket(ev.data);
+      return true;
     } catch {
       this.bc = null;
+      return false;
     }
   }
 
   private setupWebSocket(room: string) {
-    if (!this.wsUrl || !this.wsUrl.startsWith('ws')) return;
+    this.lastWsRoom = room;
+    this.clearReconnectTimer();
+
+    if (!this.wsUrl || !/^wss?:\/\//i.test(this.wsUrl)) {
+      this.setStatus(
+        'FALLBACK_LOCAL',
+        `Sala ${room} criada em modo local (configure um servidor WSS válido em CONFIG para internet real).`
+      );
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.setStatus(
+        'FALLBACK_LOCAL',
+        `Sem internet detectada. Sala ${room} ativa em fallback local (BroadcastChannel + IA).`
+      );
+      return;
+    }
+
     try {
-      const ws = new WebSocket(`${this.wsUrl}`);
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
+      this.wsEverOpened = false;
+
+      const openTimeout = window.setTimeout(() => {
+        if (ws.readyState === WebSocket.CONNECTING) {
+          try {
+            ws.close();
+          } catch {
+            // noop
+          }
+          if (this.mode === 'ONLINE') {
+            this.setStatus(
+              'FALLBACK_LOCAL',
+              `Servidor WSS não respondeu (${this.wsUrl}). Sala ${room} ativa em fallback local (BroadcastChannel + IA).`
+            );
+          }
+        }
+      }, 4500);
+
       ws.onopen = () => {
-        this.ws = ws;
+        window.clearTimeout(openTimeout);
+        this.wsEverOpened = true;
+        this.reconnectAttempts = 0;
+        if (this.ws !== ws) return;
+        this.setStatus(
+          'CONNECTED',
+          `Online conectado (${this.roomCode}) via ${this.wsUrl}`
+        );
         ws.send(JSON.stringify({ type: 'PING', senderId: this.localId, ts: Date.now(), room }));
+        if (this.isHost) {
+          this.sendRaw({
+            type: 'ROOM_LIST',
+            senderId: this.localId,
+            ts: Date.now(),
+            room,
+            rooms: this.onlineRooms,
+          });
+        }
       };
+
       ws.onmessage = (ev) => {
         try {
           const pkt = JSON.parse(String(ev.data)) as SyncPacket;
@@ -291,29 +507,118 @@ export class NetworkManager {
           // Ignore non-JSON echo payloads
         }
       };
+
       ws.onerror = () => {
-        // Keep BroadcastChannel + AI bots active smoothly
+        window.clearTimeout(openTimeout);
+        if (this.mode === 'ONLINE') {
+          this.setStatus(
+            'FALLBACK_LOCAL',
+            `Falha no WSS (${this.wsUrl}). Mantendo sala ${room} em modo fallback local + IA.`
+          );
+        }
       };
+
       ws.onclose = () => {
+        window.clearTimeout(openTimeout);
         if (this.ws === ws) this.ws = null;
+        if (this.mode !== 'ONLINE') return;
+        if (this.wsEverOpened && this.reconnectAttempts < 3) {
+          this.reconnectAttempts++;
+          const delay = 1200 * this.reconnectAttempts;
+          this.setStatus(
+            'RECONNECTING',
+            `Conexão perdida. Reconectando (${this.reconnectAttempts}/3)...`
+          );
+          this.reconnectTimer = window.setTimeout(() => {
+            if (this.mode === 'ONLINE' && this.lastWsRoom) {
+              this.setupWebSocket(this.lastWsRoom);
+            }
+          }, delay);
+        } else if (this.status !== 'FALLBACK_LOCAL') {
+          this.setStatus(
+            'FALLBACK_LOCAL',
+            `Servidor WSS desconectado. Sala ${room} rodando em fallback local (BroadcastChannel + IA).`
+          );
+        }
       };
-    } catch {
+    } catch (err) {
       this.ws = null;
+      this.setStatus(
+        'FALLBACK_LOCAL',
+        `Erro ao abrir WebSocket (${err instanceof Error ? err.message : 'indisponível'}). Fallback local ativo.`
+      );
     }
   }
 
-  private setupPeerConnection() {
-    if (typeof RTCPeerConnection === 'undefined') return;
+  private clearReconnectTimer() {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private setupPeerConnection(isInitiator: boolean): boolean {
+    if (typeof RTCPeerConnection === 'undefined') return false;
     try {
-      this.pc = new RTCPeerConnection({ iceServers: [] });
-      this.pc.ondatachannel = (ev) => this.attachDataChannel(ev.channel);
+      const iceServers: RTCIceServer[] =
+        this.mode === 'ONLINE' ? [{ urls: 'stun:stun.l.google.com:19302' }] : [];
+      this.pc = new RTCPeerConnection({ iceServers });
+
+      this.pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          this.sendRaw({
+            type: 'RTC_ICE',
+            senderId: this.localId,
+            ts: Date.now(),
+            room: this.roomCode,
+            candidate: ev.candidate.toJSON(),
+          });
+        }
+      };
+
+      this.pc.onconnectionstatechange = () => {
+        const st = this.pc?.connectionState;
+        if (st === 'connected') {
+          this.setStatus('CONNECTED', `P2P WebRTC conectado na sala ${this.roomCode}!`);
+        } else if (st === 'failed') {
+          this.setStatus('FALLBACK_LOCAL', `WebRTC P2P falhou; mantendo sincronia local na sala ${this.roomCode}.`);
+        }
+      };
+
+      if (isInitiator) {
+        const dc = this.pc.createDataChannel('protocolo-cinza-sync', { ordered: false, maxRetransmits: 0 });
+        this.attachDataChannel(dc);
+      } else {
+        this.pc.ondatachannel = (ev) => this.attachDataChannel(ev.channel);
+      }
+
       this.pc.ontrack = (ev) => {
         if (ev.streams && ev.streams[0]) {
           this.onRemoteAudioStreamCb?.(ev.streams[0]);
         }
       };
+      return true;
     } catch {
       this.pc = null;
+      return false;
+    }
+  }
+
+  private async createAndSendOffer(targetPlayerId?: string) {
+    if (!this.pc) return;
+    try {
+      const offer = await this.pc.createOffer();
+      await this.pc.setLocalDescription(offer);
+      this.sendRaw({
+        type: 'RTC_OFFER',
+        senderId: this.localId,
+        targetPlayerId,
+        ts: Date.now(),
+        room: this.roomCode,
+        sdp: offer,
+      });
+    } catch {
+      // Safe fallback when signaling peer is not yet ready
     }
   }
 
@@ -333,6 +638,9 @@ export class NetworkManager {
 
   private attachDataChannel(channel: RTCDataChannel) {
     this.dc = channel;
+    this.dc.onopen = () => {
+      this.setStatus('CONNECTED', `DataChannel P2P aberto na sala ${this.roomCode}!`);
+    };
     this.dc.onmessage = (ev) => {
       try {
         const pkt = JSON.parse(String(ev.data)) as SyncPacket;
@@ -345,14 +653,46 @@ export class NetworkManager {
 
   private handlePacket(packet: SyncPacket) {
     if (!packet || packet.senderId === this.localId || packet.room !== this.roomCode) return;
+    if (packet.targetPlayerId && packet.targetPlayerId !== this.localId) return;
 
     if (packet.type === 'STATE' && packet.state) {
       if (this.mode === 'ONLINE' && !this.isHost && this.waitingForApproval) return;
       this.remotePeers.set(packet.senderId, { ...packet.state, ts: Date.now() });
+      if (this.status === 'CONNECTING' || this.status === 'FALLBACK_LOCAL') {
+        this.setStatus('CONNECTED', `Conectado a ${this.remotePeers.size} jogador(es) na sala ${this.roomCode}.`);
+      }
     } else if (packet.type === 'PING') {
       this.sendRaw({ type: 'PONG', senderId: this.localId, ts: packet.ts, room: this.roomCode });
+      if (this.isHost && this.pc && this.dc?.readyState !== 'open') {
+        void this.createAndSendOffer(packet.senderId);
+      }
     } else if (packet.type === 'PONG') {
       this.pingMs = Math.max(4, Math.min(280, Math.round(Date.now() - packet.ts)));
+      if (this.mode === 'LAN' && !this.isHost && this.status === 'CONNECTING') {
+        this.setStatus('CONNECTED', `Host LAN ${this.roomCode} encontrado (${this.pingMs}ms)!`);
+      }
+    } else if (packet.type === 'RTC_OFFER' && packet.sdp && this.pc && !this.isHost) {
+      void (async () => {
+        try {
+          await this.pc!.setRemoteDescription(packet.sdp!);
+          const answer = await this.pc!.createAnswer();
+          await this.pc!.setLocalDescription(answer);
+          this.sendRaw({
+            type: 'RTC_ANSWER',
+            senderId: this.localId,
+            targetPlayerId: packet.senderId,
+            ts: Date.now(),
+            room: this.roomCode,
+            sdp: answer,
+          });
+        } catch {
+          // Ignore stale SDP offer
+        }
+      })();
+    } else if (packet.type === 'RTC_ANSWER' && packet.sdp && this.pc && this.isHost) {
+      void this.pc.setRemoteDescription(packet.sdp).catch(() => {});
+    } else if (packet.type === 'RTC_ICE' && packet.candidate && this.pc) {
+      void this.pc.addIceCandidate(packet.candidate).catch(() => {});
     } else if (packet.type === 'JOIN_REQUEST' && this.isHost && packet.request) {
       const exists = this.pendingJoinRequests.some((r) => r.playerId === packet.request!.playerId);
       if (!exists) {
@@ -363,11 +703,13 @@ export class NetworkManager {
       this.waitingForApproval = false;
       this.approvalStatus = 'Aprovado pelo Host!';
       this.onApprovalStateCb?.(false, this.approvalStatus, true);
+      this.setStatus('CONNECTED', `Aprovado pelo Host na sala ${this.roomCode}!`);
     } else if (packet.type === 'JOIN_DENIED' && packet.targetPlayerId === this.localId) {
       this.waitingForApproval = false;
       this.approvalStatus = 'Entrada recusada pelo Host.';
       this.onApprovalStateCb?.(false, this.approvalStatus, false);
       this.disconnect();
+      this.setStatus('ERROR', 'Sua entrada foi recusada pelo Host.');
     } else if (packet.type === 'ROOM_LIST' && packet.rooms) {
       this.onlineRooms = packet.rooms;
       this.onRoomsCb?.(this.onlineRooms);
@@ -501,25 +843,50 @@ export class NetworkManager {
     return this.waitingForApproval;
   }
 
-  disconnect() {
+  disconnect(silent = false) {
+    this.clearReconnectTimer();
+    this.isConnecting = false;
     if (this.dc) {
-      try { this.dc.close(); } catch { /* noop */ }
+      try {
+        this.dc.close();
+      } catch {
+        /* noop */
+      }
       this.dc = null;
     }
     if (this.pc) {
-      try { this.pc.close(); } catch { /* noop */ }
+      try {
+        this.pc.close();
+      } catch {
+        /* noop */
+      }
       this.pc = null;
     }
     if (this.ws) {
-      try { this.ws.close(); } catch { /* noop */ }
+      const oldWs = this.ws;
       this.ws = null;
+      try {
+        oldWs.onclose = null;
+        oldWs.onerror = null;
+        oldWs.close();
+      } catch {
+        /* noop */
+      }
     }
     if (this.bc) {
-      try { this.bc.close(); } catch { /* noop */ }
+      try {
+        this.bc.close();
+      } catch {
+        /* noop */
+      }
       this.bc = null;
     }
     this.remotePeers.clear();
     this.pendingJoinRequests = [];
     this.waitingForApproval = false;
+    this.mode = 'OFFLINE';
+    if (!silent) {
+      this.setStatus('IDLE', 'Desconectado — modo offline com IA ativa.');
+    }
   }
 }

@@ -16,6 +16,7 @@ import {
 
 const INITIAL_HUD: HudTelemetry = {
   inMenu: true,
+  isPaused: false,
   fps: 60,
   timerText: 'LIVRE',
   policeScore: 120,
@@ -23,13 +24,17 @@ const INITIAL_HUD: HudTelemetry = {
   syndicateScore: 75,
   pingMs: 14,
   networkMode: 'OFFLINE',
+  networkStatus: 'IDLE',
+  networkMessage: 'Offline — modo local com IA ativa.',
   roomLabel: 'PV-7777',
+  isHost: true,
   playersOnline: 4,
   radioChannel: 'ESQUADRA',
   pttActive: false,
   gpsLabel: 'PORTO SUL • LOCAL',
   bodycamOn: false,
   cameraMode: 'TPS_CLOSE',
+  cameraManualActive: false,
   timeOfDay: 'NOITE',
   operatorClass: 'BOMBEIRO',
   inVehicle: false,
@@ -42,12 +47,14 @@ const INITIAL_HUD: HudTelemetry = {
   nitroOrWater: 100,
   integrity: 100,
   hp: 100,
+  damageFlash: 0,
   sirenOn: false,
   isDrifting: false,
   animState: 'IDLE',
   playerX: -0.85,
   playerZ: 2.0,
   playerYaw: 0.35,
+  cameraYaw: 0.35,
   activeObjective: 'Apague os focos no Porto',
   missionLabel: 'Modo Livre',
   missionProgressText: '0/120',
@@ -65,7 +72,7 @@ const CAMERA_LABELS: Record<CameraMode, string> = {
   CINEMATIC: 'CINEMA',
 };
 
-function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
+function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry, rotateWithPlayer: boolean) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const w = canvas.width;
@@ -78,44 +85,62 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
   ctx.fillStyle = '#09111f';
   ctx.fillRect(0, 0, w, h);
 
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (rotateWithPlayer) {
+    // Rotate world under the player so forward (camera heading) always points UP!
+    ctx.rotate(hud.cameraYaw - Math.PI);
+  }
+
   ctx.strokeStyle = '#334155';
   ctx.lineWidth = 4;
   for (const r of [-96, -48, 0, 48, 96]) {
-    const rx = cx + (r - hud.playerX) * scale;
-    const rz = cy + (r - hud.playerZ) * scale;
+    const rx = (r - hud.playerX) * scale;
+    const rz = (r - hud.playerZ) * scale;
     ctx.beginPath();
-    ctx.moveTo(rx, 0);
-    ctx.lineTo(rx, h);
+    ctx.moveTo(rx, -140);
+    ctx.lineTo(rx, 140);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(0, rz);
-    ctx.lineTo(w, rz);
+    ctx.moveTo(-140, rz);
+    ctx.lineTo(140, rz);
     ctx.stroke();
   }
 
-  const seaY = cy + (114 - hud.playerZ) * scale;
-  if (seaY < h) {
-    ctx.fillStyle = '#0c4a6e';
-    ctx.fillRect(0, seaY, w, h - seaY);
-  }
+  // Harbor ocean south edge
+  const seaY = (114 - hud.playerZ) * scale;
+  ctx.fillStyle = '#0c4a6e';
+  ctx.fillRect(-160, seaY, 320, 140);
 
   for (const b of hud.blips) {
-    const bx = cx + (b.x - hud.playerX) * scale;
-    const bz = cy + (b.z - hud.playerZ) * scale;
-    if (bx < 4 || bx > w - 4 || bz < 4 || bz > h - 4) continue;
+    const bx = (b.x - hud.playerX) * scale;
+    const bz = (b.z - hud.playerZ) * scale;
+    if (Math.hypot(bx, bz) > w * 0.48) continue;
     ctx.fillStyle = b.color;
     ctx.beginPath();
     ctx.arc(bx, bz, b.size * 0.75, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  // Subtle North indicator dot when map rotates
+  if (rotateWithPlayer) {
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 8px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('N', 0, -w * 0.41);
+  }
+  ctx.restore();
+
+  // Player directional arrow
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.rotate(hud.playerYaw);
+  if (!rotateWithPlayer) {
+    ctx.rotate(Math.PI - hud.playerYaw);
+  }
   ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
-  ctx.moveTo(0, -6);
+  ctx.moveTo(0, -6.5);
   ctx.lineTo(-4.5, 5);
   ctx.lineTo(4.5, 5);
   ctx.closePath();
@@ -123,11 +148,44 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
   ctx.restore();
 }
 
+async function copyTextReliably(text: string): Promise<boolean> {
+  const bridge = (window as unknown as { AndroidBridge?: { copyToClipboard?: (t: string) => boolean } })
+    .AndroidBridge;
+  if (bridge?.copyToClipboard) {
+    try {
+      return Boolean(bridge.copyToClipboard(text));
+    } catch {
+      // fall through
+    }
+  }
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export const App: React.FC = () => {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const hudFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const hudFilesInputRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<ProtocoloCinzaEngine | null>(null);
 
   const [hud, setHud] = useState<HudTelemetry>(INITIAL_HUD);
@@ -138,6 +196,7 @@ export const App: React.FC = () => {
   const timeOfDayRef = useRef<TimeOfDay>('NOITE');
   selectedClassRef.current = selectedClass;
   timeOfDayRef.current = timeOfDay;
+
   const fallbackMissions = useMemo(() => new MissionManager().missions, []);
   const [settings, setSettings] = useState<GameSettings>({
     quality: 'MEDIO',
@@ -149,13 +208,19 @@ export const App: React.FC = () => {
     musicVolume: 0.65,
     wsServerUrl: 'wss://echo.websocket.events',
     gpsEnabled: true,
+    minimapRotate: true,
   });
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const [musicDrawerOpen, setMusicDrawerOpen] = useState(false);
   const [musicState, setMusicState] = useState<MusicState>({
     tracksCount: 0,
     currentIndex: 0,
     currentTitle: 'Nenhuma faixa carregada',
     isPlaying: false,
+    isLoading: false,
+    errorMessage: null,
     volume: 0.65,
     muted: false,
     broadcasting: false,
@@ -178,7 +243,7 @@ export const App: React.FC = () => {
     const engine = new ProtocoloCinzaEngine(canvas, (nextHud) => {
       setHud(nextHud);
       if (minimapRef.current && !nextHud.inMenu) {
-        drawMinimap(minimapRef.current, nextHud);
+        drawMinimap(minimapRef.current, nextHud, settingsRef.current.minimapRotate);
       }
     });
     engineRef.current = engine;
@@ -195,6 +260,9 @@ export const App: React.FC = () => {
         }
       },
       onRemoteAudioStream: (stream) => engine.music.attachRemoteBroadcastStream(stream),
+      onStatus: (status, message) => {
+        setHud((prev) => ({ ...prev, networkStatus: status, networkMessage: message }));
+      },
     });
     return () => {
       engine.dispose();
@@ -202,13 +270,17 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Desktop keyboard controls (WASD + Shift + Space + E + C + F)
+  // Desktop keyboard controls (WASD + Shift + Space + E + C + F + Esc/P)
   useEffect(() => {
     const keys = new Set<string>();
     const syncKeys = () => {
       if (!engineRef.current) return;
-      const moveX = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-      const moveY = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const moveX =
+        (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+        (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const moveY =
+        (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+        (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
       engineRef.current.setInput({
         moveX,
         moveY,
@@ -221,6 +293,7 @@ export const App: React.FC = () => {
       if (e.code === 'KeyE') engineRef.current?.toggleEnterExitVehicle();
       if (e.code === 'KeyF') engineRef.current?.toggleSiren();
       if (e.code === 'KeyC') engineRef.current?.cycleCameraMode();
+      if (e.code === 'Escape' || e.code === 'KeyP') engineRef.current?.togglePause();
       syncKeys();
     };
     const onUp = (e: KeyboardEvent) => {
@@ -241,11 +314,20 @@ export const App: React.FC = () => {
     engineRef.current?.applySettings(partial);
   };
 
-  const handlePickMusicFolder = (files: FileList | null) => {
+  const handlePickMusicFiles = (files: FileList | null) => {
     const stream = engineRef.current?.music.loadFolderFiles(files) || null;
     if (stream) {
       engineRef.current?.network.attachMusicBroadcastStream(stream);
     }
+  };
+
+  const handleTryOpenFolderFSAPI = async (): Promise<boolean> => {
+    if (!engineRef.current) return false;
+    const res = await engineRef.current.music.openDirectoryWithFSAPI();
+    if (res.stream) {
+      engineRef.current.network.attachMusicBroadcastStream(res.stream);
+    }
+    return res.supported;
   };
 
   const handleBodycamToggle = async () => {
@@ -262,7 +344,7 @@ export const App: React.FC = () => {
     }
   };
 
-  // Virtual Analog Joystick handlers
+  // Virtual Analog Joystick with Deadzone (0.12) & smooth curve
   const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     joyPointerId.current = e.pointerId;
@@ -282,6 +364,7 @@ export const App: React.FC = () => {
   };
   const updateJoystick = (clientX: number, clientY: number) => {
     const maxR = 38;
+    const deadzone = 0.12;
     const dx = clientX - joyCenter.current.x;
     const dy = clientY - joyCenter.current.y;
     const dist = Math.hypot(dx, dy);
@@ -289,10 +372,19 @@ export const App: React.FC = () => {
     const ox = dx * clamp;
     const oy = dy * clamp;
     setKnobOffset({ x: ox, y: oy });
-    engineRef.current?.setInput({ moveX: ox / maxR, moveY: -oy / maxR });
+
+    const normDist = Math.min(1, dist / maxR);
+    if (normDist < deadzone) {
+      engineRef.current?.setInput({ moveX: 0, moveY: 0 });
+      return;
+    }
+    const scaled = Math.pow((normDist - deadzone) / (1 - deadzone), 1.35);
+    const dirX = dx / (dist || 1);
+    const dirY = -dy / (dist || 1);
+    engineRef.current?.setInput({ moveX: dirX * scaled, moveY: dirY * scaled });
   };
 
-  // Full 360° Yaw + Pitch Touch Look Camera
+  // Full 360° Yaw + Pitch Touch Look Camera (auto-returns to follow mode after 1.8s idle)
   const onCamDown = (e: React.PointerEvent<HTMLDivElement>) => {
     camPointerId.current = e.pointerId;
     camLastPos.current = { x: e.clientX, y: e.clientY };
@@ -322,16 +414,26 @@ export const App: React.FC = () => {
     <div className="game-shell">
       <canvas ref={glCanvasRef} className="gl-canvas" />
 
+      {/* Universal Audio File Picker for Gameplay HUD Drawer (works on Android WebView SAF!) */}
       <input
-        ref={hudFolderInputRef}
+        ref={hudFilesInputRef}
         type="file"
         multiple
         accept="audio/*"
         style={{ display: 'none' }}
-        // @ts-expect-error webkitdirectory supported by Chromium / Android WebView
-        webkitdirectory="true"
-        onChange={(e) => handlePickMusicFolder(e.target.files)}
+        onChange={(e) => {
+          handlePickMusicFiles(e.target.files);
+          e.target.value = '';
+        }}
       />
+
+      {/* Red Damage Vignette Flash on crash / punch hit */}
+      {hud.damageFlash > 0.02 && (
+        <div
+          className="damage-vignette"
+          style={{ opacity: Math.min(0.75, hud.damageFlash * 0.72) }}
+        />
+      )}
 
       {/* Portrait Orientation Lock Prompt */}
       <div className="rotate-overlay">
@@ -359,10 +461,19 @@ export const App: React.FC = () => {
           }}
           settings={settings}
           onUpdateSettings={handleUpdateSettings}
-          missions={engineRef.current?.missions.missions.length ? engineRef.current.missions.missions : fallbackMissions}
+          missions={
+            engineRef.current?.missions.missions.length
+              ? engineRef.current.missions.missions
+              : fallbackMissions
+          }
           completedMissionIds={engineRef.current?.missions.getCompletedSet() || new Set()}
           unlockedPhase={engineRef.current?.missions.getUnlockedPhase() || 1}
           credits={hud.credits}
+          networkMode={hud.networkMode}
+          networkStatus={hud.networkStatus}
+          networkMessage={hud.networkMessage}
+          activeRoomCode={hud.roomLabel}
+          isHost={hud.isHost}
           onlineRooms={onlineRooms}
           joinRequests={joinRequests}
           waitingApproval={waitingApproval}
@@ -371,20 +482,29 @@ export const App: React.FC = () => {
           onStartMission={(id) => engineRef.current?.startFreeOrMission(id, selectedClass, timeOfDay)}
           onStartFree={() => engineRef.current?.startFreeOrMission(null, selectedClass, timeOfDay)}
           onConnectLan={(code, host) => {
+            // Keep player in the LAN tab so they immediately see status, room code, copy invite & reconnect!
             engineRef.current?.network.connectLan(code, host);
-            engineRef.current?.startFreeOrMission(null, selectedClass, timeOfDay);
           }}
           onHostOnline={(code, name) => {
+            // Keep player in the ONLINE tab so they see room code, signaling status & approval alerts!
             engineRef.current?.network.hostOnlineRoom(code, name, selectedClass);
-            engineRef.current?.startFreeOrMission(null, selectedClass, timeOfDay);
           }}
           onRequestJoinOnline={(code, name) => {
             engineRef.current?.network.requestJoinOnlineRoom(code, name, selectedClass);
           }}
+          onCopyInvite={async () => {
+            const text = engineRef.current?.network.getInviteText() || hud.roomLabel;
+            return copyTextReliably(text);
+          }}
+          onReconnectNetwork={() => engineRef.current?.network.reconnect()}
+          onDisconnectNetwork={() => engineRef.current?.network.disconnect()}
           onApproveJoin={(id) => engineRef.current?.network.approveJoinRequest(id)}
           onDenyJoin={(id) => engineRef.current?.network.denyJoinRequest(id)}
           onSimulateJoinRequest={() => engineRef.current?.network.simulateIncomingJoinRequest()}
-          onPickMusicFolder={handlePickMusicFolder}
+          onPickMusicFolder={handlePickMusicFiles}
+          onPickMusicFiles={handlePickMusicFiles}
+          onTryOpenFolderFSAPI={handleTryOpenFolderFSAPI}
+          onClearMusicError={() => engineRef.current?.music.clearError()}
           onMusicPrev={() => engineRef.current?.music.prev()}
           onMusicToggle={() => engineRef.current?.music.togglePlayPause()}
           onMusicNext={() => engineRef.current?.music.next()}
@@ -405,26 +525,60 @@ export const App: React.FC = () => {
             onPointerCancel={onCamUp}
           />
 
+          {/* Pause Modal Overlay */}
+          {hud.isPaused && (
+            <div className="pause-overlay">
+              <div className="pause-card">
+                <div className="brand-title" style={{ fontSize: 20, marginBottom: 4 }}>
+                  JOGO PAUSADO
+                </div>
+                <div className="mission-sub" style={{ marginBottom: 12 }}>
+                  {hud.networkMode !== 'OFFLINE'
+                    ? `Sala ${hud.roomLabel} (${hud.networkStatus})`
+                    : 'Modo Offline • Porto Velho do Sul'}
+                </div>
+                <button className="cta-start" onClick={() => engineRef.current?.togglePause()}>
+                  ▶ CONTINUAR
+                </button>
+                <button className="menu-action-btn" onClick={() => engineRef.current?.restartCurrentMode()}>
+                  🔄 REINICIAR PARTIDA
+                </button>
+                <button className="menu-action-btn" onClick={() => engineRef.current?.returnToMenu()}>
+                  ☰ VOLTAR AO MENU
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Host Join Approval Live Alert in Gameplay */}
           {joinRequests.length > 0 && (
             <div className="live-approval-toast">
               <span>
                 🔔 <strong>{joinRequests[0].playerName}</strong> quer entrar na sala ({joinRequests[0].operatorClass})
               </span>
-              <button className="pill-btn active-runner" onClick={() => engineRef.current?.network.approveJoinRequest(joinRequests[0].requestId)}>
+              <button
+                className="pill-btn active-runner"
+                onClick={() => engineRef.current?.network.approveJoinRequest(joinRequests[0].requestId)}
+              >
                 APROVAR
               </button>
-              <button className="pill-btn active-fire" onClick={() => engineRef.current?.network.denyJoinRequest(joinRequests[0].requestId)}>
+              <button
+                className="pill-btn active-fire"
+                onClick={() => engineRef.current?.network.denyJoinRequest(joinRequests[0].requestId)}
+              >
                 RECUSAR
               </button>
             </div>
           )}
 
-          {/* Top-Left: Menu, Network Ping, Radio Channel & GPS */}
+          {/* Top-Left: Menu, Pause, Network Ping, Radio Channel & GPS */}
           <div className="hud-top-left">
             <div className="hud-chip-row">
               <button className="back-btn" onClick={() => engineRef.current?.returnToMenu()} aria-label="Menu">
                 ☰
+              </button>
+              <button className="back-btn" onClick={() => engineRef.current?.togglePause()} aria-label="Pausar">
+                ⏸
               </button>
               <div className="telemetry-pill">
                 {hud.networkMode} {hud.pingMs}ms • {hud.playersOnline} JOG • {hud.fps} FPS
@@ -452,11 +606,11 @@ export const App: React.FC = () => {
             {hud.missionBanner && <div className="mission-banner">{hud.missionBanner}</div>}
           </div>
 
-          {/* Top-Right: Camera Cycle, Music Drawer & On-Demand Bodycam PIP */}
+          {/* Top-Right: Camera Cycle, Auto/Manual indicator, Music Drawer & On-Demand Bodycam PIP */}
           <div className="hud-top-right">
             <div className="hud-chip-row">
               <button className="cam-toggle-btn" onClick={() => engineRef.current?.cycleCameraMode()}>
-                🎥 {CAMERA_LABELS[hud.cameraMode]}
+                🎥 {CAMERA_LABELS[hud.cameraMode]} {hud.cameraManualActive ? '(LIVRE)' : ''}
               </button>
               <button
                 className={`cam-toggle-btn ${musicDrawerOpen ? 'active' : ''}`}
@@ -477,17 +631,36 @@ export const App: React.FC = () => {
                 <div className="mission-title" style={{ fontSize: 10 }}>
                   {musicState.currentTitle}
                 </div>
+                {musicState.errorMessage && (
+                  <div style={{ fontSize: 9, color: '#fca5a5' }}>⚠️ {musicState.errorMessage}</div>
+                )}
                 <div className="pill-row">
-                  <button className="pill-btn" style={{ minWidth: 32 }} onClick={() => hudFolderInputRef.current?.click()}>
+                  <button
+                    className="pill-btn"
+                    style={{ minWidth: 32 }}
+                    onClick={() => hudFilesInputRef.current?.click()}
+                  >
                     📂
                   </button>
-                  <button className="pill-btn" style={{ minWidth: 32 }} onClick={() => engineRef.current?.music.prev()}>
+                  <button
+                    className="pill-btn"
+                    style={{ minWidth: 32 }}
+                    onClick={() => engineRef.current?.music.prev()}
+                  >
                     ⏮
                   </button>
-                  <button className="pill-btn active-sky" style={{ minWidth: 32 }} onClick={() => engineRef.current?.music.togglePlayPause()}>
+                  <button
+                    className="pill-btn active-sky"
+                    style={{ minWidth: 32 }}
+                    onClick={() => engineRef.current?.music.togglePlayPause()}
+                  >
                     {musicState.isPlaying ? '⏸' : '▶'}
                   </button>
-                  <button className="pill-btn" style={{ minWidth: 32 }} onClick={() => engineRef.current?.music.next()}>
+                  <button
+                    className="pill-btn"
+                    style={{ minWidth: 32 }}
+                    onClick={() => engineRef.current?.music.next()}
+                  >
                     ⏭
                   </button>
                 </div>
@@ -508,7 +681,7 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* Bottom-Left: Analog Joystick + Circular Radar Minimap */}
+          {/* Bottom-Left: Analog Joystick + Rotating Circular Radar Minimap with toggle */}
           <div className="hud-bottom-left">
             <div
               className="joystick-base"
@@ -524,8 +697,16 @@ export const App: React.FC = () => {
                 }}
               />
             </div>
-            <div className="minimap-wrap">
-              <canvas ref={minimapRef} width={84} height={84} />
+            <div className="minimap-col">
+              <div className="minimap-wrap">
+                <canvas ref={minimapRef} width={84} height={84} />
+              </div>
+              <button
+                className="minimap-toggle-btn"
+                onClick={() => handleUpdateSettings({ minimapRotate: !settings.minimapRotate })}
+              >
+                {settings.minimapRotate ? '🧭 SEGUIR' : '🗺 NORTE'}
+              </button>
             </div>
           </div>
 
@@ -534,7 +715,9 @@ export const App: React.FC = () => {
             <div className="status-card">
               <div className="speed-row">
                 <span className="speed-val">{hud.inVehicle ? hud.speedKmh : hud.animState}</span>
-                <span className="speed-unit">{hud.inVehicle ? `KM/H • ${hud.activeVehicleLabel}` : `HP ${hud.hp}%`}</span>
+                <span className="speed-unit">
+                  {hud.inVehicle ? `KM/H • ${hud.activeVehicleLabel}` : `HP ${hud.hp}%`}
+                </span>
               </div>
               <div className="bar-label">
                 <span>{selectedClass === 'BOMBEIRO' ? 'ÁGUA' : 'NITRO'}</span>

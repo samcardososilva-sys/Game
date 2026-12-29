@@ -6,17 +6,29 @@ interface TrackEntry {
   file: File;
 }
 
+const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|flac|aac|opus|webm)$/i;
+
+interface DirectoryHandleLike {
+  name?: string;
+  values: () => AsyncIterable<{ kind: string; name: string; getFile?: () => Promise<File> }>;
+}
+
 /**
- * Local Folder Music Player with sequential queue, skip/prev/play-pause,
- * independent volume control (separate from SFX/Voice), and MediaStream export
- * for WebRTC room broadcasting when playing as Host/DJ.
+ * Local Folder & Multi-File Music Player supporting:
+ * - File System Access API (showDirectoryPicker) on supported desktop/modern browsers
+ * - <input type="file" accept="audio/*" multiple> + webkitdirectory fallback (works in Android WebView SAF!)
+ * - Proper URL.createObjectURL revocation, loading & error feedback, volume/mute/skip/prev/play-pause
+ * - MediaStream export for WebRTC room DJ broadcasting + remote stream lifecycle cleanup
  */
 export class MusicPlayer {
   private audio = new Audio();
+  private remoteAudioEl: HTMLAudioElement | null = null;
   private tracks: TrackEntry[] = [];
   private index = 0;
   private volume = 0.65;
   private muted = false;
+  private isLoading = false;
+  private errorMessage: string | null = null;
   private folderName = 'Nenhuma pasta selecionada';
   private broadcasting = false;
   private audioCtx: AudioContext | null = null;
@@ -31,6 +43,12 @@ export class MusicPlayer {
     this.audio.addEventListener('ended', () => {
       this.next();
     });
+    this.audio.addEventListener('error', () => {
+      if (this.tracks.length > 0) {
+        this.errorMessage = `Não foi possível reproduzir "${this.tracks[this.index]?.title || 'faixa'}".`;
+        this.emit();
+      }
+    });
   }
 
   subscribe(cb: (state: MusicState) => void) {
@@ -42,10 +60,17 @@ export class MusicPlayer {
     this.onChange?.(this.getState());
   }
 
+  clearError() {
+    this.errorMessage = null;
+    this.emit();
+  }
+
   private ensureAudioGraph(): MediaStream | null {
     if (this.sourceConnected && this.mediaDest) return this.mediaDest.stream;
     try {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       this.audioCtx = new Ctx();
       const source = this.audioCtx.createMediaElementSource(this.audio);
@@ -62,40 +87,118 @@ export class MusicPlayer {
     }
   }
 
-  loadFolderFiles(fileList: FileList | null): MediaStream | null {
-    if (!fileList || fileList.length === 0) return null;
-    // Release old object URLs
+  private revokeTracks() {
     for (const t of this.tracks) {
-      URL.revokeObjectURL(t.url);
+      try {
+        URL.revokeObjectURL(t.url);
+      } catch {
+        // noop
+      }
     }
-    const audioFiles: TrackEntry[] = [];
-    let inferredFolder = 'Pasta do Celular';
+  }
+
+  /**
+   * Tries modern File System Access API (`showDirectoryPicker`) when supported.
+   * Returns `{ supported, stream }` so the UI can cleanly fall back to `<input>` when unsupported.
+   */
+  async openDirectoryWithFSAPI(): Promise<{ supported: boolean; cancelled?: boolean; stream: MediaStream | null }> {
+    const picker = (window as unknown as { showDirectoryPicker?: (opts?: unknown) => Promise<DirectoryHandleLike> })
+      .showDirectoryPicker;
+    if (typeof picker !== 'function') {
+      return { supported: false, stream: null };
+    }
+
+    this.isLoading = true;
+    this.errorMessage = null;
+    this.emit();
+
+    try {
+      const dirHandle = await picker({ mode: 'read' });
+      const files: File[] = [];
+      for await (const entry of dirHandle.values()) {
+        if (entry.kind === 'file' && entry.getFile && AUDIO_EXT_RE.test(entry.name)) {
+          const f = await entry.getFile();
+          files.push(f);
+        }
+      }
+      if (files.length === 0) {
+        this.isLoading = false;
+        this.errorMessage = 'Nenhum arquivo de áudio encontrado nessa pasta (.mp3, .wav, .ogg, .m4a, .flac, .aac).';
+        this.folderName = dirHandle.name || 'Pasta vazia';
+        this.emit();
+        return { supported: true, stream: null };
+      }
+      const stream = this.loadFilesArray(files, dirHandle.name || 'Pasta Selecionada');
+      return { supported: true, stream };
+    } catch (err) {
+      this.isLoading = false;
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      if (!isAbort) {
+        this.errorMessage = `Falha ao abrir pasta: ${err instanceof Error ? err.message : 'acesso negado'}`;
+      }
+      this.emit();
+      return { supported: true, cancelled: isAbort, stream: null };
+    }
+  }
+
+  loadFolderFiles(fileList: FileList | null): MediaStream | null {
+    if (!fileList || fileList.length === 0) {
+      this.isLoading = false;
+      this.emit();
+      return null;
+    }
+
+    this.isLoading = true;
+    this.errorMessage = null;
+    this.emit();
+
+    const files: File[] = [];
+    let inferredFolder = fileList.length === 1 ? 'Arquivo do Dispositivo' : `${fileList.length} faixas selecionadas`;
     for (let i = 0; i < fileList.length; i++) {
       const file = fileList[i];
-      if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(file.name)) continue;
+      if (!file.type.startsWith('audio/') && !AUDIO_EXT_RE.test(file.name)) continue;
       const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
       if (rel.includes('/')) {
         inferredFolder = rel.split('/')[0] || inferredFolder;
       }
-      audioFiles.push({
-        title: file.name.replace(/\.[^.]+$/, ''),
-        url: URL.createObjectURL(file),
-        file,
-      });
+      files.push(file);
     }
-    audioFiles.sort((a, b) => a.title.localeCompare(b.title));
-    this.tracks = audioFiles;
-    this.index = 0;
-    this.folderName = audioFiles.length > 0 ? inferredFolder : 'Sem áudios na pasta';
 
-    if (audioFiles.length > 0) {
-      this.audio.src = audioFiles[0].url;
+    return this.loadFilesArray(files, inferredFolder);
+  }
+
+  private loadFilesArray(files: File[], label: string): MediaStream | null {
+    this.revokeTracks();
+    const entries: TrackEntry[] = [];
+    for (const file of files) {
+      try {
+        entries.push({
+          title: file.name.replace(/\.[^.]+$/, ''),
+          url: URL.createObjectURL(file),
+          file,
+        });
+      } catch {
+        // Skip unreadable file entry
+      }
+    }
+
+    entries.sort((a, b) => a.title.localeCompare(b.title));
+    this.tracks = entries;
+    this.index = 0;
+    this.isLoading = false;
+    this.folderName = entries.length > 0 ? label : 'Sem áudios compatíveis';
+
+    if (entries.length > 0) {
+      this.errorMessage = null;
+      this.audio.src = entries[0].url;
       this.broadcasting = true;
       const stream = this.ensureAudioGraph();
-      this.play();
+      void this.play();
       this.emit();
       return stream;
     }
+
+    this.errorMessage = 'Nenhum áudio compatível selecionado (.mp3, .wav, .ogg, .m4a, .flac, .aac).';
     this.emit();
     return null;
   }
@@ -111,8 +214,9 @@ export class MusicPlayer {
     }
     try {
       await this.audio.play();
+      this.errorMessage = null;
     } catch {
-      // Autoplay deferred until next gesture
+      this.errorMessage = 'Toque em ▶ PLAY novamente para liberar o áudio neste dispositivo.';
     }
     this.emit();
   }
@@ -123,7 +227,11 @@ export class MusicPlayer {
   }
 
   togglePlayPause() {
-    if (this.tracks.length === 0) return;
+    if (this.tracks.length === 0) {
+      this.errorMessage = 'Escolha uma pasta ou arquivos de áudio primeiro.';
+      this.emit();
+      return;
+    }
     if (this.audio.paused) {
       void this.play();
     } else {
@@ -149,10 +257,14 @@ export class MusicPlayer {
 
   setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(1, vol));
+    const effective = this.muted ? 0 : this.volume;
     if (this.gainNode) {
-      this.gainNode.gain.value = this.muted ? 0 : this.volume;
+      this.gainNode.gain.value = effective;
     } else {
-      this.audio.volume = this.muted ? 0 : this.volume;
+      this.audio.volume = effective;
+    }
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.volume = effective;
     }
     this.emit();
   }
@@ -167,9 +279,14 @@ export class MusicPlayer {
   }
 
   attachRemoteBroadcastStream(stream: MediaStream) {
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.pause();
+      this.remoteAudioEl.srcObject = null;
+    }
     const remoteAudio = new Audio();
     remoteAudio.srcObject = stream;
     remoteAudio.volume = this.muted ? 0 : this.volume;
+    this.remoteAudioEl = remoteAudio;
     void remoteAudio.play().catch(() => {});
   }
 
@@ -179,6 +296,8 @@ export class MusicPlayer {
       currentIndex: this.index,
       currentTitle: this.tracks[this.index]?.title || 'Nenhuma faixa carregada',
       isPlaying: !this.audio.paused && this.tracks.length > 0,
+      isLoading: this.isLoading,
+      errorMessage: this.errorMessage,
       volume: this.volume,
       muted: this.muted,
       broadcasting: this.broadcasting && this.tracks.length > 0,
@@ -188,9 +307,13 @@ export class MusicPlayer {
 
   dispose() {
     this.audio.pause();
-    for (const t of this.tracks) {
-      URL.revokeObjectURL(t.url);
+    this.audio.src = '';
+    if (this.remoteAudioEl) {
+      this.remoteAudioEl.pause();
+      this.remoteAudioEl.srcObject = null;
+      this.remoteAudioEl = null;
     }
+    this.revokeTracks();
     this.tracks = [];
     if (this.audioCtx) {
       void this.audioCtx.close().catch(() => {});
@@ -231,7 +354,9 @@ export class SfxEngine {
       return this.ctx;
     }
     try {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       this.ctx = new Ctx();
       this.masterGain = this.ctx.createGain();
@@ -342,20 +467,28 @@ export class SfxEngine {
     waterJetActive: boolean,
     nitroActive: boolean
   ) {
-    if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineSubOsc || !this.sirenGain || !this.sirenOsc || !this.driftGain || !this.rainGain || !this.waterGain) {
+    if (
+      !this.ctx ||
+      !this.engineGain ||
+      !this.engineOsc ||
+      !this.engineSubOsc ||
+      !this.sirenGain ||
+      !this.sirenOsc ||
+      !this.driftGain ||
+      !this.rainGain ||
+      !this.waterGain
+    ) {
       return;
     }
     const now = this.ctx.currentTime;
     const clampedSpeed = Math.max(0, Math.min(1.5, speedNorm));
 
-    // Engine RPM modulation
     const targetEngGain = inVehicle ? 0.065 + clampedSpeed * 0.065 : 0;
     const baseFreq = 46 + clampedSpeed * 115 + (nitroActive ? 34 : 0);
     this.engineGain.gain.setTargetAtTime(targetEngGain, now, 0.05);
     this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.05);
     this.engineSubOsc.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
 
-    // Alternating tactical siren wail
     if (sirenOn) {
       this.sirenPhase += dt * 3.8;
       const freq = 640 + Math.sin(this.sirenPhase) * 230;
@@ -365,17 +498,11 @@ export class SfxEngine {
       this.sirenGain.gain.setTargetAtTime(0, now, 0.06);
     }
 
-    // Drift tire screech
     this.driftGain.gain.setTargetAtTime(inVehicle && drifting ? 0.095 : 0, now, 0.04);
-
-    // Rain ambience
     this.rainGain.gain.setTargetAtTime(raining ? 0.042 : 0, now, 0.25);
-
-    // Firefighter water cannon hiss
     this.waterGain.gain.setTargetAtTime(waterJetActive ? 0.08 : 0, now, 0.05);
   }
 
-  /** Unlock audio graph cleanly after first user gesture. */
   unlock() {
     this.ensure();
   }
@@ -386,7 +513,6 @@ export class SfxEngine {
     const now = ctx.currentTime;
     const vol = Math.min(1, intensity);
 
-    // Sub bass thud
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
@@ -399,7 +525,6 @@ export class SfxEngine {
     osc.start(now);
     osc.stop(now + 0.25);
 
-    // Metal crunch burst
     if (this.noiseBuffer) {
       const n = ctx.createBufferSource();
       n.buffer = this.noiseBuffer;
