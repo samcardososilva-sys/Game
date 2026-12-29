@@ -199,13 +199,29 @@ export class MusicPlayer {
   }
 }
 
-/** Lightweight independent procedural SFX engine (engine hum, punch thud, impact crash, siren). */
+/** Full multi-layered procedural SFX engine: engine RPM, two-tone siren, drift screech, rain bed, water jet, thunder, door slam, impact & fanfare. */
 export class SfxEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private sfxVolume = 0.65;
+
+  // Continuous modulated stems
+  private engineOsc: OscillatorNode | null = null;
+  private engineSubOsc: OscillatorNode | null = null;
+  private engineGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private driftGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private waterGain: GainNode | null = null;
+  private sirenPhase = 0;
 
   setVolume(v: number) {
     this.sfxVolume = Math.max(0, Math.min(1, v));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.04);
+    }
   }
 
   private ensure(): AudioContext | null {
@@ -218,44 +234,261 @@ export class SfxEngine {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctx) return null;
       this.ctx = new Ctx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.sfxVolume;
+      this.masterGain.connect(this.ctx.destination);
+
+      // Shared white noise buffer for rain, drift screech, water jet, thunder & metal crunch
+      const len = this.ctx.sampleRate * 2;
+      this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      this.initContinuousStems();
       return this.ctx;
     } catch {
       return null;
     }
   }
 
+  private initContinuousStems() {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+
+    // 1. Dynamic Vehicle Engine (dual sawtooth/triangle + lowpass filter)
+    const engFilter = ctx.createBiquadFilter();
+    engFilter.type = 'lowpass';
+    engFilter.frequency.value = 340;
+    this.engineGain = ctx.createGain();
+    this.engineGain.gain.value = 0;
+    this.engineOsc = ctx.createOscillator();
+    this.engineOsc.type = 'sawtooth';
+    this.engineOsc.frequency.value = 52;
+    this.engineSubOsc = ctx.createOscillator();
+    this.engineSubOsc.type = 'triangle';
+    this.engineSubOsc.frequency.value = 26;
+    this.engineOsc.connect(engFilter);
+    this.engineSubOsc.connect(engFilter);
+    engFilter.connect(this.engineGain);
+    this.engineGain.connect(this.masterGain);
+    this.engineOsc.start();
+    this.engineSubOsc.start();
+
+    // 2. Two-Tone Emergency Siren
+    this.sirenGain = ctx.createGain();
+    this.sirenGain.gain.value = 0;
+    this.sirenOsc = ctx.createOscillator();
+    this.sirenOsc.type = 'triangle';
+    this.sirenOsc.frequency.value = 660;
+    this.sirenOsc.connect(this.sirenGain);
+    this.sirenGain.connect(this.masterGain);
+    this.sirenOsc.start();
+
+    // 3. Filtered Tire Drift Screech
+    const driftSrc = ctx.createBufferSource();
+    driftSrc.buffer = this.noiseBuffer;
+    driftSrc.loop = true;
+    const driftFilter = ctx.createBiquadFilter();
+    driftFilter.type = 'bandpass';
+    driftFilter.frequency.value = 1850;
+    driftFilter.Q.value = 6.5;
+    this.driftGain = ctx.createGain();
+    this.driftGain.gain.value = 0;
+    driftSrc.connect(driftFilter);
+    driftFilter.connect(this.driftGain);
+    this.driftGain.connect(this.masterGain);
+    driftSrc.start();
+
+    // 4. Rain & Harbor Ambience Bed
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.noiseBuffer;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.value = 950;
+    rainFilter.Q.value = 0.6;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    rainSrc.connect(rainFilter);
+    rainFilter.connect(this.rainGain);
+    this.rainGain.connect(this.masterGain);
+    rainSrc.start();
+
+    // 5. High-Pressure Water Jet Hiss
+    const waterSrc = ctx.createBufferSource();
+    waterSrc.buffer = this.noiseBuffer;
+    waterSrc.loop = true;
+    const waterFilter = ctx.createBiquadFilter();
+    waterFilter.type = 'highpass';
+    waterFilter.frequency.value = 1200;
+    this.waterGain = ctx.createGain();
+    this.waterGain.gain.value = 0;
+    waterSrc.connect(waterFilter);
+    waterFilter.connect(this.waterGain);
+    this.waterGain.connect(this.masterGain);
+    waterSrc.start();
+  }
+
+  /** Call once per frame from Scene3D (no allocation when silent/unlocked). */
+  updateContinuous(
+    dt: number,
+    inVehicle: boolean,
+    speedNorm: number,
+    drifting: boolean,
+    sirenOn: boolean,
+    raining: boolean,
+    waterJetActive: boolean,
+    nitroActive: boolean
+  ) {
+    if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineSubOsc || !this.sirenGain || !this.sirenOsc || !this.driftGain || !this.rainGain || !this.waterGain) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const clampedSpeed = Math.max(0, Math.min(1.5, speedNorm));
+
+    // Engine RPM modulation
+    const targetEngGain = inVehicle ? 0.065 + clampedSpeed * 0.065 : 0;
+    const baseFreq = 46 + clampedSpeed * 115 + (nitroActive ? 34 : 0);
+    this.engineGain.gain.setTargetAtTime(targetEngGain, now, 0.05);
+    this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.05);
+    this.engineSubOsc.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
+
+    // Alternating tactical siren wail
+    if (sirenOn) {
+      this.sirenPhase += dt * 3.8;
+      const freq = 640 + Math.sin(this.sirenPhase) * 230;
+      this.sirenOsc.frequency.setTargetAtTime(freq, now, 0.04);
+      this.sirenGain.gain.setTargetAtTime(0.055, now, 0.05);
+    } else {
+      this.sirenGain.gain.setTargetAtTime(0, now, 0.06);
+    }
+
+    // Drift tire screech
+    this.driftGain.gain.setTargetAtTime(inVehicle && drifting ? 0.095 : 0, now, 0.04);
+
+    // Rain ambience
+    this.rainGain.gain.setTargetAtTime(raining ? 0.042 : 0, now, 0.25);
+
+    // Firefighter water cannon hiss
+    this.waterGain.gain.setTargetAtTime(waterJetActive ? 0.08 : 0, now, 0.05);
+  }
+
+  /** Unlock audio graph cleanly after first user gesture. */
+  unlock() {
+    this.ensure();
+  }
+
   playImpact(intensity = 0.7) {
     const ctx = this.ensure();
-    if (!ctx) return;
+    if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
+    const vol = Math.min(1, intensity);
+
+    // Sub bass thud
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(36, now + 0.16);
-    gain.gain.setValueAtTime(0.22 * this.sfxVolume * Math.min(1, intensity), now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(32, now + 0.22);
+    gain.gain.setValueAtTime(0.28 * vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.19);
+    osc.stop(now + 0.25);
+
+    // Metal crunch burst
+    if (this.noiseBuffer) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.value = 650;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.22 * vol, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      n.connect(flt);
+      flt.connect(ng);
+      ng.connect(this.masterGain);
+      n.start(now);
+      n.stop(now + 0.18);
+    }
   }
 
   playPunch() {
     const ctx = this.ensure();
-    if (!ctx) return;
+    if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(55, now + 0.1);
-    gain.gain.setValueAtTime(0.25 * this.sfxVolume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.11);
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.12);
+    osc.stop(now + 0.13);
+  }
+
+  playDoorSlam() {
+    const ctx = this.ensure();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  playThunder() {
+    const ctx = this.ensure();
+    if (!ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(260, now);
+    flt.frequency.exponentialRampToValueAtTime(75, now + 1.8);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+    n.connect(flt);
+    flt.connect(g);
+    g.connect(this.masterGain);
+    n.start(now);
+    n.stop(now + 2.3);
+  }
+
+  playMissionComplete() {
+    const ctx = this.ensure();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.085;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.44);
+    });
   }
 
   dispose() {

@@ -10,6 +10,9 @@ export interface SimVehicle {
   mass: number;
   mesh: THREE.Group;
   bodyGroup: THREE.Group;
+  exteriorMesh: THREE.Mesh;
+  hoodMesh: THREE.Mesh;
+  driverFigure: THREE.Group;
   interiorGroup: THREE.Group;
   steeringWheel: THREE.Group;
   driverHands: THREE.Group;
@@ -233,7 +236,60 @@ function buildInteriorCockpit(
     driverHands.add(arm);
   }
 
-  return { interiorGroup, steeringWheel, driverHands, driverEyeLocal: new THREE.Vector3(driverX, seatY + 0.54, dashZ - 0.58) };
+  // Inner door panels & armrests (visible when looking left/right 360° inside COCKPIT!)
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x161d29, roughness: 0.78 });
+  const doorH = 0.56;
+  const doorLen = 1.65;
+  for (const sx of [-1, 1]) {
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.09, doorH, doorLen), doorMat);
+    door.position.set(sx * (dashW * 0.54), seatY - 0.04, dashZ - 0.92);
+    interiorGroup.add(door);
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, doorLen), DARK_TRIM_MAT);
+    sill.position.set(sx * (dashW * 0.54), seatY + 0.25, dashZ - 0.92);
+    interiorGroup.add(sill);
+  }
+
+  // Driver seat backrest & passenger seat
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.85 });
+  for (const sx of [-0.36, 0.36]) {
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.68, 0.12), seatMat);
+    back.position.set(sx, seatY + 0.18, dashZ - 1.15);
+    back.rotation.x = -0.14;
+    interiorGroup.add(back);
+  }
+
+  // Visible seated driver torso + head silhouette (hidden only during COCKPIT 1st-person)
+  const driverFigure = new THREE.Group();
+  const torsoMat = new THREE.MeshStandardMaterial({
+    color: kind === 'FIRE_TRUCK' ? 0x1e1d1b : kind === 'POLICE_SUV' ? 0x12263f : 0x27272a,
+    roughness: 0.72,
+  });
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.34, 5, 10), torsoMat);
+  torso.position.set(driverX, seatY + 0.28, dashZ - 0.82);
+  driverFigure.add(torso);
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.135, 10, 10),
+    new THREE.MeshStandardMaterial({ map: textures.skinTone, roughness: 0.68 })
+  );
+  head.position.set(driverX, seatY + 0.63, dashZ - 0.82);
+  driverFigure.add(head);
+  const hat = new THREE.Mesh(
+    new THREE.SphereGeometry(0.148, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.MeshStandardMaterial({
+      color: kind === 'FIRE_TRUCK' ? 0xfacc15 : kind === 'POLICE_SUV' ? 0x0f172a : 0x10b981,
+      roughness: 0.35,
+    })
+  );
+  hat.position.set(driverX, seatY + 0.66, dashZ - 0.82);
+  driverFigure.add(hat);
+
+  return {
+    interiorGroup,
+    steeringWheel,
+    driverHands,
+    driverFigure,
+    driverEyeLocal: new THREE.Vector3(driverX, seatY + 0.54, dashZ - 0.66),
+  };
 }
 
 export function createVehicleMesh(
@@ -276,12 +332,28 @@ export function createVehicleMesh(
     });
   }
 
-  // Sculpted rounded ExtrudeGeometry body shell
+  // Sculpted rounded ExtrudeGeometry exterior body shell (hidden ONLY while driver uses 1st-person COCKPIT)
   const bodyGeo = buildProfiledBodyGeometry(kind, w, len);
   const bodyMesh = new THREE.Mesh(bodyGeo, chassisMat);
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
   bodyGroup.add(bodyMesh);
+
+  // Dedicated painted hood / cowl deck visible outside the windshield inside COCKPIT mode!
+  const hoodY =
+    kind === 'CITY_BUS'
+      ? 1.56
+      : kind === 'FIRE_TRUCK' || kind === 'CARGO_TRUCK'
+      ? 1.62
+      : kind === 'POLICE_SUV'
+      ? 1.12
+      : 0.92;
+  const hoodLen = kind === 'CITY_BUS' ? 0.55 : kind === 'FIRE_TRUCK' || kind === 'CARGO_TRUCK' ? 0.95 : len * 0.32;
+  const hoodZ = kind === 'CITY_BUS' ? len * 0.44 : kind === 'FIRE_TRUCK' || kind === 'CARGO_TRUCK' ? len * 0.43 : len * 0.33;
+  const hoodMesh = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 0.14, hoodLen), chassisMat);
+  hoodMesh.position.set(0, hoodY, hoodZ);
+  hoodMesh.visible = false;
+  bodyGroup.add(hoodMesh);
 
   // Cargo box behind Cargo Truck cab
   if (kind === 'CARGO_TRUCK') {
@@ -459,11 +531,15 @@ export function createVehicleMesh(
       : 0.82;
   const cockpit = buildInteriorCockpit(kind, w, textures, dashZ, seatY);
   bodyGroup.add(cockpit.interiorGroup);
+  bodyGroup.add(cockpit.driverFigure);
 
   return {
     kind,
     mesh,
     bodyGroup,
+    exteriorMesh: bodyMesh,
+    hoodMesh,
+    driverFigure: cockpit.driverFigure,
     interiorGroup: cockpit.interiorGroup,
     steeringWheel: cockpit.steeringWheel,
     driverHands: cockpit.driverHands,
@@ -610,40 +686,184 @@ export function stepSimcadeVehicle(
   return { drifting: (handbrake && Math.abs(vFwd) > 4.2) || slip > 0.25, crashed, impactSpeed };
 }
 
-/** Mass-weighted solid vehicle-to-vehicle impulse separation (bus/truck shoves sedan!). */
+/** Exact 2D Separating Axis Theorem (SAT) overlap & MTV for two rotated vehicle OBBs. */
+function obbOverlapMTV(
+  ax: number,
+  az: number,
+  ayaw: number,
+  aHalfW: number,
+  aHalfL: number,
+  bx: number,
+  bz: number,
+  byaw: number,
+  bHalfW: number,
+  bHalfL: number
+): { nx: number; nz: number; overlap: number } | null {
+  const aFwdX = Math.sin(ayaw);
+  const aFwdZ = Math.cos(ayaw);
+  const aRightX = Math.cos(ayaw);
+  const aRightZ = -Math.sin(ayaw);
+
+  const bFwdX = Math.sin(byaw);
+  const bFwdZ = Math.cos(byaw);
+  const bRightX = Math.cos(byaw);
+  const bRightZ = -Math.sin(byaw);
+
+  const dx = ax - bx;
+  const dz = az - bz;
+
+  // Quick bounding-circle reject
+  const maxR = Math.hypot(aHalfW, aHalfL) + Math.hypot(bHalfW, bHalfL);
+  if (dx * dx + dz * dz > maxR * maxR) return null;
+
+  const axes: [number, number][] = [
+    [aRightX, aRightZ],
+    [aFwdX, aFwdZ],
+    [bRightX, bRightZ],
+    [bFwdX, bFwdZ],
+  ];
+
+  let minOverlap = Infinity;
+  let bestNx = 0;
+  let bestNz = 0;
+
+  for (const [ux, uz] of axes) {
+    const ra =
+      Math.abs(aRightX * ux + aRightZ * uz) * aHalfW +
+      Math.abs(aFwdX * ux + aFwdZ * uz) * aHalfL;
+    const rb =
+      Math.abs(bRightX * ux + bRightZ * uz) * bHalfW +
+      Math.abs(bFwdX * ux + bFwdZ * uz) * bHalfL;
+    const dist = dx * ux + dz * uz;
+    const overlap = ra + rb - Math.abs(dist);
+    if (overlap <= 0) return null;
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      const sign = dist >= 0 ? 1 : -1;
+      bestNx = ux * sign;
+      bestNz = uz * sign;
+    }
+  }
+  return { nx: bestNx, nz: bestNz, overlap: minOverlap };
+}
+
+/** Mass-weighted solid vehicle-to-vehicle OBB collision (zero overlap front/rear/side!). */
 export function resolveVehiclePairCollision(a: SimVehicle, b: SimVehicle): number {
-  const dx = a.x - b.x;
-  const dz = a.z - b.z;
-  const minDist = (a.width + b.width) * 0.56 + 0.35;
-  const distSq = dx * dx + dz * dz;
-  if (distSq >= minDist * minDist || distSq < 0.0001) return 0;
+  const mtv = obbOverlapMTV(
+    a.x,
+    a.z,
+    a.yaw,
+    a.width * 0.5 + 0.06,
+    a.length * 0.5 + 0.06,
+    b.x,
+    b.z,
+    b.yaw,
+    b.width * 0.5 + 0.06,
+    b.length * 0.5 + 0.06
+  );
+  if (!mtv) return 0;
 
-  const dist = Math.sqrt(distSq);
-  const overlap = minDist - dist;
-  const nx = dx / dist;
-  const nz = dz / dist;
-
+  const { nx, nz, overlap } = mtv;
   const totalMass = a.mass + b.mass;
-  const aShare = b.mass / totalMass;
-  const bShare = a.mass / totalMass;
+  const aShare = a.isTrafficAi && !b.isTrafficAi ? 0.65 : b.isTrafficAi && !a.isTrafficAi ? 0.35 : b.mass / totalMass;
+  const bShare = 1 - aShare;
 
-  a.x += nx * overlap * aShare;
-  a.z += nz * overlap * aShare;
-  b.x -= nx * overlap * bShare;
-  b.z -= nz * overlap * bShare;
+  a.x = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, a.x + nx * overlap * aShare));
+  a.z = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, a.z + nz * overlap * aShare));
+  b.x = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, b.x - nx * overlap * bShare));
+  b.z = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, b.z - nz * overlap * bShare));
 
   const rvx = a.velX - b.velX;
   const rvz = a.velZ - b.velZ;
   const vn = rvx * nx + rvz * nz;
   if (vn < 0) {
-    const j = -1.25 * vn;
+    const restitution = 0.25;
+    const j = -(1 + restitution) * vn;
     a.velX += j * aShare * nx;
     a.velZ += j * aShare * nz;
     b.velX -= j * bShare * nx;
     b.velZ -= j * bShare * nz;
+
+    // Recompute forward speed scalar so cars physically stop / recoil on bumper crashes
+    a.speed = a.velX * Math.sin(a.yaw) + a.velZ * Math.cos(a.yaw);
+    b.speed = b.velX * Math.sin(b.yaw) + b.velZ * Math.cos(b.yaw);
     return Math.abs(vn);
   }
   return 0;
+}
+
+/** Exact rotated local-space OBB push-out for Character/NPC vs Vehicle (zero clipping!). */
+export function pushPointOutOfVehicleOBB(
+  px: number,
+  pz: number,
+  pRad: number,
+  v: SimVehicle
+): { x: number; z: number; hit: boolean; nx: number; nz: number } {
+  const fwdX = Math.sin(v.yaw);
+  const fwdZ = Math.cos(v.yaw);
+  const rightX = Math.cos(v.yaw);
+  const rightZ = -Math.sin(v.yaw);
+
+  const relX = px - v.x;
+  const relZ = pz - v.z;
+  const localX = relX * rightX + relZ * rightZ;
+  const localZ = relX * fwdX + relZ * fwdZ;
+
+  const hw = v.width * 0.5 + 0.08;
+  const hl = v.length * 0.5 + 0.08;
+  const cx = Math.max(-hw, Math.min(hw, localX));
+  const cz = Math.max(-hl, Math.min(hl, localZ));
+
+  const dx = localX - cx;
+  const dz = localZ - cz;
+  const dSq = dx * dx + dz * dz;
+  if (dSq >= pRad * pRad) {
+    return { x: px, z: pz, hit: false, nx: 0, nz: 0 };
+  }
+
+  let lnx = 0;
+  let lnz = 0;
+  let push = 0;
+  if (dSq > 0.00001) {
+    const d = Math.sqrt(dSq);
+    lnx = dx / d;
+    lnz = dz / d;
+    push = pRad - d;
+  } else {
+    // Point deep inside box: push out through nearest face
+    const ox = hw - Math.abs(localX);
+    const oz = hl - Math.abs(localZ);
+    if (ox < oz) {
+      lnx = localX >= 0 ? 1 : -1;
+      push = ox + pRad;
+    } else {
+      lnz = localZ >= 0 ? 1 : -1;
+      push = oz + pRad;
+    }
+  }
+
+  const wnx = lnx * rightX + lnz * fwdX;
+  const wnz = lnx * rightZ + lnz * fwdZ;
+  return { x: px + wnx * push, z: pz + wnz * push, hit: true, nx: wnx, nz: wnz };
+}
+
+/** Keeps vehicles out of solid buildings, poles, trees & containers after pair separation. */
+export function pushVehicleOutOfWorld(v: SimVehicle, colliders: WorldBoxCollider[]) {
+  const rad = Math.max(v.width * 0.52, v.length * 0.28);
+  for (const c of colliders) {
+    const cx = Math.max(c.minX, Math.min(v.x, c.maxX));
+    const cz = Math.max(c.minZ, Math.min(v.z, c.maxZ));
+    const dx = v.x - cx;
+    const dz = v.z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < rad * rad) {
+      const d = Math.sqrt(dSq) || 0.001;
+      v.x += (dx / d) * (rad - d);
+      v.z += (dz / d) * (rad - d);
+    }
+  }
+  v.x = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, v.x));
+  v.z = Math.max(-WORLD_LIMIT, Math.min(WORLD_LIMIT, v.z));
 }
 
 /** Object-Pooled Particle System (zero GC churn at 60 FPS on mobile). */

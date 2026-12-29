@@ -130,8 +130,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: "Protocolo Cinza 3D Three.js (v4.0) — Build #${{ github.run_number }}"
-          body: "Versão 100% 3D em Three.js (paisagem obrigatória) — Personagens articulados (Bombeiro, Policial, Corredor), cidade Porto Velho do Sul com faróis em cone e giroflex, física Simcade, LAN WebRTC + Bots IA, PTT e Bodycam PIP. Baixe ProtocoloCinza.apk abaixo."
+          name: "Protocolo Cinza 3D Three.js (v5.0) — Build #${{ github.run_number }}"
+          body: "Versão v5.0 100% 3D em Three.js — Menu completo (Início, 120 Missões, Salas LAN/Online com aprovação do Host, Garagem, Música Local, Config), colisões sólidas OBB (carros, ônibus, caminhões, NPCs e prédios), interior 3D aberto com capô e volante funcional, céu 3D com reflexos PBR, chuva com trovões, 4 distritos e porto com navio animado."
           files: ProtocoloCinza.apk
           make_latest: "true"
         env:

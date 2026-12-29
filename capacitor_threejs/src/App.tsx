@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ProtocoloCinzaEngine } from './game/Scene3D';
+import { MissionManager } from './game/MissionSystem';
 import { MenuSystem } from './components/MenuSystem';
 import {
   CameraMode,
@@ -58,7 +59,7 @@ const INITIAL_HUD: HudTelemetry = {
 };
 
 const CAMERA_LABELS: Record<CameraMode, string> = {
-  COCKPIT: '1ª PESSOA',
+  COCKPIT: 'INTERIOR 3D',
   TPS_CLOSE: 'OMBRO GTA',
   TPS_FAR: 'CHASE CAM',
   CINEMATIC: 'CINEMA',
@@ -78,8 +79,8 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
   ctx.fillRect(0, 0, w, h);
 
   ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 5;
-  for (const r of [-48, 0, 48]) {
+  ctx.lineWidth = 4;
+  for (const r of [-96, -48, 0, 48, 96]) {
     const rx = cx + (r - hud.playerX) * scale;
     const rz = cy + (r - hud.playerZ) * scale;
     ctx.beginPath();
@@ -93,7 +94,7 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry) {
     ctx.stroke();
   }
 
-  const seaY = cy + (88 - hud.playerZ) * scale;
+  const seaY = cy + (114 - hud.playerZ) * scale;
   if (seaY < h) {
     ctx.fillStyle = '#0c4a6e';
     ctx.fillRect(0, seaY, w, h - seaY);
@@ -133,6 +134,11 @@ export const App: React.FC = () => {
   const [menuTab, setMenuTab] = useState<MenuTab>('HOME');
   const [selectedClass, setSelectedClass] = useState<OperatorClass>('BOMBEIRO');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('NOITE');
+  const selectedClassRef = useRef<OperatorClass>('BOMBEIRO');
+  const timeOfDayRef = useRef<TimeOfDay>('NOITE');
+  selectedClassRef.current = selectedClass;
+  timeOfDayRef.current = timeOfDay;
+  const fallbackMissions = useMemo(() => new MissionManager().missions, []);
   const [settings, setSettings] = useState<GameSettings>({
     quality: 'MEDIO',
     fpsCap: 60,
@@ -185,7 +191,7 @@ export const App: React.FC = () => {
         setWaitingApproval(waiting);
         setApprovalStatus(status);
         if (approved) {
-          engine.startFreeOrMission(null, selectedClass, timeOfDay);
+          engine.startFreeOrMission(null, selectedClassRef.current, timeOfDayRef.current);
         }
       },
       onRemoteAudioStream: (stream) => engine.music.attachRemoteBroadcastStream(stream),
@@ -353,7 +359,7 @@ export const App: React.FC = () => {
           }}
           settings={settings}
           onUpdateSettings={handleUpdateSettings}
-          missions={engineRef.current?.missions.missions || []}
+          missions={engineRef.current?.missions.missions.length ? engineRef.current.missions.missions : fallbackMissions}
           completedMissionIds={engineRef.current?.missions.getCompletedSet() || new Set()}
           unlockedPhase={engineRef.current?.missions.getUnlockedPhase() || 1}
           credits={hud.credits}

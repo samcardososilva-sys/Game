@@ -5,6 +5,8 @@ import { ArticulatedCharacter, createArticulatedCharacter, registerCharacterText
 import {
   createVehicleMesh,
   ParticlePool,
+  pushPointOutOfVehicleOBB,
+  pushVehicleOutOfWorld,
   resolveVehiclePairCollision,
   SimVehicle,
   stepSimcadeVehicle,
@@ -77,7 +79,12 @@ export class ProtocoloCinzaEngine {
   private helicopter: THREE.Group;
   private heliRotor: THREE.Mesh;
   private objectiveMarker: THREE.Mesh;
-  private rainPoints: THREE.Points;
+  private rainLines: THREE.LineSegments;
+  private pmremGenerator: THREE.PMREMGenerator | null = null;
+  private currentEnvRT: THREE.WebGLRenderTarget | null = null;
+  private lightningTimer = 7.5;
+  private lightningFlash = 0;
+  private lastBannerText: string | null = null;
 
   readonly missions = new MissionManager();
   readonly network = new NetworkManager();
@@ -156,8 +163,14 @@ export class ProtocoloCinzaEngine {
       62,
       Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
       0.15,
-      210
+      360
     );
+    try {
+      this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      this.pmremGenerator.compileEquirectangularShader();
+    } catch {
+      this.pmremGenerator = null;
+    }
 
     this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.0);
     this.scene.add(this.hemiLight);
@@ -166,8 +179,8 @@ export class ProtocoloCinzaEngine {
     this.dirLight.position.set(38, 62, 24);
     this.dirLight.shadow.mapSize.set(1024, 1024);
     this.dirLight.shadow.camera.near = 10;
-    this.dirLight.shadow.camera.far = 160;
-    const sc = 66;
+    this.dirLight.shadow.camera.far = 260;
+    const sc = 112;
     this.dirLight.shadow.camera.left = -sc;
     this.dirLight.shadow.camera.right = sc;
     this.dirLight.shadow.camera.top = sc;
@@ -206,8 +219,8 @@ export class ProtocoloCinzaEngine {
     this.objectiveMarker.rotation.x = Math.PI;
     this.scene.add(this.objectiveMarker);
 
-    this.rainPoints = this.buildRainStreaks();
-    this.scene.add(this.rainPoints);
+    this.rainLines = this.buildRainStreaks();
+    this.scene.add(this.rainLines);
 
     this.network.setCallbacks({
       onRemoteAudioStream: (stream) => this.music.attachRemoteBroadcastStream(stream),
@@ -294,7 +307,7 @@ export class ProtocoloCinzaEngine {
       });
     }
 
-    // Autonomous stealable traffic fleet: Sedans, Cargo Trucks & City Buses!
+    // Expanded autonomous stealable traffic fleet across all 5 avenues!
     const civilDefs: { kind: VehicleKind; color: number; label: string }[] = [
       { kind: 'CIVIL_SEDAN', color: 0xe2e8f0, label: 'SEDÃ CIVIL' },
       { kind: 'CITY_BUS', color: 0x0284c7, label: 'ÔNIBUS URBANO' },
@@ -304,6 +317,14 @@ export class ProtocoloCinzaEngine {
       { kind: 'CIVIL_SEDAN', color: 0xef4444, label: 'SEDÃ CIVIL' },
       { kind: 'CARGO_TRUCK', color: 0x64748b, label: 'CAMINHÃO DE CARGA' },
       { kind: 'CIVIL_SEDAN', color: 0x3b82f6, label: 'SEDÃ CIVIL' },
+      { kind: 'RUNNER_COUPE', color: 0xf97316, label: 'CUPÊ ESPORTIVO' },
+      { kind: 'CITY_BUS', color: 0x0ea5e9, label: 'ÔNIBUS URBANO' },
+      { kind: 'CIVIL_SEDAN', color: 0xa855f7, label: 'SEDÃ CIVIL' },
+      { kind: 'CARGO_TRUCK', color: 0x0f766e, label: 'CAMINHÃO DE CARGA' },
+      { kind: 'POLICE_SUV', color: 0x0f172a, label: 'PATRULHA ROTA' },
+      { kind: 'CIVIL_SEDAN', color: 0x64748b, label: 'SEDÃ CIVIL' },
+      { kind: 'CIVIL_SEDAN', color: 0xec4899, label: 'SEDÃ CIVIL' },
+      { kind: 'CITY_BUS', color: 0x22c55e, label: 'ÔNIBUS EXPRESSO' },
     ];
     for (let i = 0; i < civilDefs.length; i++) {
       const def = civilDefs[i];
@@ -311,7 +332,7 @@ export class ProtocoloCinzaEngine {
       const road = ROAD_COORDS[i % ROAD_COORDS.length];
       const laneDir = i % 4 < 2 ? 1 : -1;
       const offset = laneDir * 3.4;
-      const startPos = -64 + ((i * 19) % 120);
+      const startPos = -110 + ((i * 23) % 210);
       const x = laneAxisX ? startPos : road + offset;
       const z = laneAxisX ? road - offset : startPos;
       const yaw = laneAxisX ? (laneDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : laneDir > 0 ? 0 : Math.PI;
@@ -386,12 +407,12 @@ export class ProtocoloCinzaEngine {
     const pants = [0x1e293b, 0x27272a, 0x1e3a5f, 0x3f3f46];
     const skins = [0xffffff, 0xe8be9e, 0xc6865d, 0x9f6443];
 
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 24; i++) {
       const char = createArticulatedCharacter();
       char.setNpcOutfit(jackets[i % jackets.length], pants[i % pants.length], skins[i % skins.length]);
       const axisX = i % 2 === 0;
-      const side = i % 4 < 2 ? 9.4 : -9.4;
-      const along = -52 + ((i * 10) % 104);
+      const side = (i % 4 < 2 ? 9.4 : -9.4) + (i >= 12 ? (i % 2 === 0 ? 48 : -48) : 0);
+      const along = -94 + ((i * 13) % 188);
       const x = axisX ? along : side;
       const z = axisX ? side : along;
       char.root.position.set(x, 0.16, z);
@@ -449,24 +470,31 @@ export class ProtocoloCinzaEngine {
     return { group, rotor };
   }
 
-  private buildRainStreaks(): THREE.Points {
-    const count = 420;
-    const positions = new Float32Array(count * 3);
+  /** Elongated diagonal falling rain streaks (LineSegments) for crisp cinematic storms. */
+  private buildRainStreaks(): THREE.LineSegments {
+    const count = 900;
+    const positions = new Float32Array(count * 2 * 3);
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 60;
-      positions[i * 3 + 1] = Math.random() * 24;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 60;
+      const x = (Math.random() - 0.5) * 76;
+      const y = Math.random() * 28;
+      const z = (Math.random() - 0.5) * 76;
+      const b = i * 6;
+      positions[b] = x;
+      positions[b + 1] = y;
+      positions[b + 2] = z;
+      positions[b + 3] = x + 0.14;
+      positions[b + 4] = y - 1.15;
+      positions[b + 5] = z + 0.08;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: 0xbddcff,
-      size: 0.22,
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xc2dfff,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.36,
       depthWrite: false,
     });
-    return new THREE.Points(geo, mat);
+    return new THREE.LineSegments(geo, mat);
   }
 
   private handleResize = () => {
@@ -500,19 +528,21 @@ export class ProtocoloCinzaEngine {
       this.renderer.setPixelRatio(Math.min(dpr, 1.0));
       this.renderer.shadowMap.enabled = false;
       this.dirLight.castShadow = false;
-      this.camera.far = 145;
+      this.camera.far = 210;
     } else if (q === 'MEDIO') {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.25));
+      this.renderer.setPixelRatio(Math.min(dpr, 1.35));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.BasicShadowMap;
+      this.dirLight.shadow.mapSize.set(1024, 1024);
       this.dirLight.castShadow = true;
-      this.camera.far = 195;
+      this.camera.far = 290;
     } else {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.setPixelRatio(Math.min(dpr, 1.75));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.dirLight.shadow.mapSize.set(2048, 2048);
       this.dirLight.castShadow = true;
-      this.camera.far = 245;
+      this.camera.far = 360;
     }
     this.camera.updateProjectionMatrix();
   }
@@ -523,44 +553,58 @@ export class ProtocoloCinzaEngine {
     this.emitHud();
   }
 
+  private applySkyEnvironment(skyTex: THREE.CanvasTexture) {
+    skyTex.mapping = THREE.EquirectangularReflectionMapping;
+    this.scene.background = skyTex;
+    if (!this.pmremGenerator) return;
+    try {
+      const prev = this.currentEnvRT;
+      this.currentEnvRT = this.pmremGenerator.fromEquirectangular(skyTex);
+      this.scene.environment = this.currentEnvRT.texture;
+      if (prev) prev.dispose();
+    } catch {
+      // Gracefully keep skyTex background without PMREM on limited WebView GPUs
+    }
+  }
+
   private applyTimeOfDay(tod: TimeOfDay) {
     if (tod === 'NOITE') {
-      this.scene.background = new THREE.Color(0x0f1b2e);
-      this.scene.fog = new THREE.FogExp2(0x0f1b2e, 0.0102);
+      this.applySkyEnvironment(this.textures.skyNight);
+      this.scene.fog = new THREE.FogExp2(0x0c1930, 0.0062);
       this.hemiLight.color.setHex(0x93c5fd);
       this.hemiLight.groundColor.setHex(0x1e293b);
-      this.hemiLight.intensity = 1.05;
+      this.hemiLight.intensity = 1.1;
       this.dirLight.color.setHex(0xbfdbfe);
-      this.dirLight.intensity = 1.15;
-      this.rainPoints.visible = true;
+      this.dirLight.intensity = 1.25;
+      this.rainLines.visible = true;
       this.city.streetLampMeshes.forEach((m) => {
-        (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2;
+        (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.4;
       });
     } else if (tod === 'POR_DO_SOL') {
-      this.scene.background = new THREE.Color(0xc26c47);
-      this.scene.fog = new THREE.FogExp2(0xc26c47, 0.0068);
+      this.applySkyEnvironment(this.textures.skySunset);
+      this.scene.fog = new THREE.FogExp2(0xb86646, 0.0044);
       this.hemiLight.color.setHex(0xfde68a);
       this.hemiLight.groundColor.setHex(0x451a03);
-      this.hemiLight.intensity = 1.05;
+      this.hemiLight.intensity = 1.1;
       this.dirLight.color.setHex(0xfb923c);
-      this.dirLight.intensity = 1.8;
-      this.dirLight.position.set(60, 28, 12);
-      this.rainPoints.visible = false;
+      this.dirLight.intensity = 1.95;
+      this.dirLight.position.set(78, 30, 14);
+      this.rainLines.visible = false;
       this.city.streetLampMeshes.forEach((m) => {
         (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.4;
       });
     } else {
-      this.scene.background = new THREE.Color(0x7cc0ee);
-      this.scene.fog = new THREE.FogExp2(0x9bd0f4, 0.0048);
+      this.applySkyEnvironment(this.textures.skyDay);
+      this.scene.fog = new THREE.FogExp2(0x9bd0f4, 0.0031);
       this.hemiLight.color.setHex(0xf8fafc);
       this.hemiLight.groundColor.setHex(0x475569);
-      this.hemiLight.intensity = 1.15;
+      this.hemiLight.intensity = 1.2;
       this.dirLight.color.setHex(0xfffbeb);
-      this.dirLight.intensity = 1.9;
-      this.dirLight.position.set(38, 62, 24);
-      this.rainPoints.visible = false;
+      this.dirLight.intensity = 2.0;
+      this.dirLight.position.set(48, 76, 30);
+      this.rainLines.visible = false;
       this.city.streetLampMeshes.forEach((m) => {
-        (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.25;
+        (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.2;
       });
     }
   }
@@ -609,6 +653,7 @@ export class ProtocoloCinzaEngine {
     this.setOperatorClass(opClass);
     this.setTimeOfDay(tod);
     this.inMenu = false;
+    this.sfx.unlock();
     this.playerHp = 100;
     this.playerIntegrity = 100;
     this.nitroOrWater = 100;
@@ -662,6 +707,7 @@ export class ProtocoloCinzaEngine {
       this.hero.root.visible = true;
       this.animState = 'EXIT_VEHICLE';
       this.animLockTimer = 0.35;
+      this.sfx.playDoorSlam();
       this.emitHud();
       return;
     }
@@ -672,7 +718,7 @@ export class ProtocoloCinzaEngine {
       this.hero.root.visible = false;
       this.animState = 'ENTER_VEHICLE';
       this.animLockTimer = 0.25;
-      this.sfx.playImpact(0.35);
+      this.sfx.playDoorSlam();
       this.emitHud();
     }
   }
@@ -839,27 +885,61 @@ export class ProtocoloCinzaEngine {
       this.missions.tick(dt);
     }
 
-    // Rotate overhead helicopter
-    const heliAngle = this.elapsed * 0.22;
-    this.helicopter.position.set(Math.cos(heliAngle) * 34, 24 + Math.sin(this.elapsed) * 1.2, Math.sin(heliAngle) * 34);
+    // Animate ocean wave ripples, moored cargo ship & skyscraper aviation beacons
+    this.textures.waterNormal.offset.x = (this.elapsed * 0.04) % 1;
+    this.textures.waterNormal.offset.y = (this.elapsed * 0.025) % 1;
+    this.city.cargoShip.rotation.z = Math.sin(this.elapsed * 0.7) * 0.018;
+    this.city.cargoShip.position.y = -0.45 + Math.sin(this.elapsed * 1.1) * 0.14;
+    const beaconPulse = Math.sin(this.elapsed * 3.6) > 0.3;
+    for (const bm of this.city.beaconMeshes) {
+      bm.visible = beaconPulse;
+    }
+
+    // Rotate overhead patrol helicopter
+    const heliAngle = this.elapsed * 0.18;
+    this.helicopter.position.set(
+      Math.cos(heliAngle) * 58,
+      30 + Math.sin(this.elapsed) * 1.4,
+      Math.sin(heliAngle) * 58
+    );
     this.helicopter.rotation.y = -heliAngle;
     this.heliRotor.rotation.y += dt * 26;
 
-    // Rain animation
-    if (this.rainPoints.visible) {
-      const posAttr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    // Diagonal storm rain streaks & periodic distant lightning/thunder at night
+    if (this.rainLines.visible) {
+      const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       const cx = this.activeVehicle ? this.activeVehicle.x : this.playerX;
       const cz = this.activeVehicle ? this.activeVehicle.z : this.playerZ;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i + 1] -= 28 * dt;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i + 1] -= 36 * dt;
+        arr[i + 4] -= 36 * dt;
         if (arr[i + 1] < 0) {
-          arr[i] = cx + (Math.random() - 0.5) * 56;
-          arr[i + 1] = 20 + Math.random() * 8;
-          arr[i + 2] = cz + (Math.random() - 0.5) * 56;
+          const rx = cx + (Math.random() - 0.5) * 76;
+          const ry = 22 + Math.random() * 10;
+          const rz = cz + (Math.random() - 0.5) * 76;
+          arr[i] = rx;
+          arr[i + 1] = ry;
+          arr[i + 2] = rz;
+          arr[i + 3] = rx + 0.14;
+          arr[i + 4] = ry - 1.25;
+          arr[i + 5] = rz + 0.08;
         }
       }
       posAttr.needsUpdate = true;
+
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0 && !this.inMenu) {
+        this.lightningFlash = 1.0;
+        this.lightningTimer = 11 + Math.random() * 14;
+        this.sfx.playThunder();
+      }
+      if (this.lightningFlash > 0) {
+        this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.2);
+        this.dirLight.intensity = 1.25 + this.lightningFlash * 3.8;
+      } else {
+        this.dirLight.intensity = 1.25;
+      }
     }
 
     this.lastIsDrifting = false;
@@ -938,14 +1018,22 @@ export class ProtocoloCinzaEngine {
               nz += (dz / d) * (pRad - d);
             }
           }
-          // Solid push-out against parked/moving vehicles (never walk through a car!)
+          // Solid push-out against parked/moving vehicles (exact rotated OBB — never walk into any car!)
           for (const v of this.vehicles) {
-            const dx = nx - v.x;
-            const dz = nz - v.z;
-            const minD = Math.max(v.width * 0.58, v.length * 0.34) + 0.45;
+            const pushed = pushPointOutOfVehicleOBB(nx, nz, pRad, v);
+            if (pushed.hit) {
+              nx = pushed.x;
+              nz = pushed.z;
+            }
+          }
+          // Solid push-out against remote LAN/Online peers
+          for (const peer of this.network.getPeers()) {
+            const dx = nx - peer.x;
+            const dz = nz - peer.z;
             const dSq = dx * dx + dz * dz;
-            if (dSq < minD * minD) {
-              const d = Math.sqrt(dSq) || 0.001;
+            const minD = 0.92;
+            if (dSq < minD * minD && dSq > 0.0001) {
+              const d = Math.sqrt(dSq);
               nx += (dx / d) * (minD - d);
               nz += (dz / d) * (minD - d);
             }
@@ -978,11 +1066,13 @@ export class ProtocoloCinzaEngine {
       this.animState = 'IDLE';
     }
 
-    // Update hero mesh visibility (hidden inside 1st-person cockpit so driver hands/wheel shine cleanly!)
+    // Update hero mesh & real open-cabin vehicle cockpit shell visibility
     this.hero.root.visible = !this.activeVehicle && this.cameraMode !== 'COCKPIT';
-    if (this.activeVehicle && this.cameraMode !== 'COCKPIT') {
-      // Optional seated visibility handled cleanly inside cockpit
-      this.hero.root.visible = false;
+    for (const v of this.vehicles) {
+      const insideThisCar = v === this.activeVehicle && this.cameraMode === 'COCKPIT';
+      v.exteriorMesh.visible = !insideThisCar;
+      v.hoodMesh.visible = insideThisCar;
+      v.driverFigure.visible = !insideThisCar && (v === this.activeVehicle || v.isTrafficAi);
     }
     const hy = this.city.sampleGroundHeight(this.playerX, this.playerZ);
     this.hero.root.position.set(this.playerX, hy, this.playerZ);
@@ -1023,26 +1113,52 @@ export class ProtocoloCinzaEngine {
       }
     }
 
-    // Autonomous AI Traffic + Siren strobe
+    // Autonomous AI Traffic (brakes smoothly when another vehicle blocks ahead!) + Siren strobe
     const flashRed = Math.floor(this.sirenTimer * 9) % 2 === 0;
     for (const v of this.vehicles) {
       if (v.isTrafficAi) {
-        const spd = v.kind === 'CITY_BUS' ? 7.2 : 8.8;
+        const cruise = v.kind === 'CITY_BUS' ? 7.2 : 8.8;
+        const fx = Math.sin(v.yaw);
+        const fz = Math.cos(v.yaw);
+        let blocked = false;
+        for (const other of this.vehicles) {
+          if (other === v) continue;
+          const dx = other.x - v.x;
+          const dz = other.z - v.z;
+          const along = dx * fx + dz * fz;
+          const side = Math.abs(dx * fz - dz * fx);
+          const safeDist = v.length * 0.5 + other.length * 0.5 + 3.2;
+          if (along > 0.2 && along < safeDist && side < (v.width + other.width) * 0.52) {
+            blocked = true;
+            break;
+          }
+        }
+        // Also brake for pedestrian/player standing right in front of the bumper
+        if (!blocked && !this.activeVehicle) {
+          const dx = this.playerX - v.x;
+          const dz = this.playerZ - v.z;
+          const along = dx * fx + dz * fz;
+          const side = Math.abs(dx * fz - dz * fx);
+          if (along > 0.2 && along < v.length * 0.5 + 2.8 && side < v.width * 0.6) {
+            blocked = true;
+          }
+        }
+
+        const spd = blocked ? 0 : cruise;
         if (v.laneAxisX) {
           v.x += v.laneDir * spd * dt;
           v.velX = v.laneDir * spd;
           v.velZ = 0;
-          if (Math.abs(v.x) > 76) v.laneDir *= -1;
+          if (Math.abs(v.x) > 106) v.laneDir *= -1;
           v.yaw = v.laneDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         } else {
           v.z += v.laneDir * spd * dt;
           v.velX = 0;
           v.velZ = v.laneDir * spd;
-          if (Math.abs(v.z) > 76) v.laneDir *= -1;
+          if (Math.abs(v.z) > 106) v.laneDir *= -1;
           v.yaw = v.laneDir > 0 ? 0 : Math.PI;
         }
-        v.mesh.position.set(v.x, this.city.sampleGroundHeight(v.x, v.z), v.z);
-        v.mesh.rotation.y = v.yaw;
+        v.speed = spd;
         v.wheels.forEach((w) => (w.rotation.x += spd * dt * 2.3));
       }
       if (v.sirenRed && v.sirenBlue && v.sirenGlow) {
@@ -1062,15 +1178,31 @@ export class ProtocoloCinzaEngine {
       }
     }
 
-    // Mass-weighted solid Vehicle × Vehicle collisions (Bus/Truck shoves Sedan!)
-    for (let i = 0; i < this.vehicles.length; i++) {
-      for (let j = i + 1; j < this.vehicles.length; j++) {
-        const impact = resolveVehiclePairCollision(this.vehicles[i], this.vehicles[j]);
-        if (impact > 2.5 && (this.vehicles[i] === this.activeVehicle || this.vehicles[j] === this.activeVehicle)) {
-          this.screenShake = Math.max(this.screenShake, Math.min(0.4, impact * 0.04));
-          this.sfx.playImpact(Math.min(1, impact / 15));
+    // 3-iteration solid OBB Vehicle × Vehicle + World solver (ZERO cars passing inside each other!)
+    for (let iter = 0; iter < 3; iter++) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        for (let j = i + 1; j < this.vehicles.length; j++) {
+          const impact = resolveVehiclePairCollision(this.vehicles[i], this.vehicles[j]);
+          if (
+            iter === 0 &&
+            impact > 2.5 &&
+            (this.vehicles[i] === this.activeVehicle || this.vehicles[j] === this.activeVehicle)
+          ) {
+            this.screenShake = Math.max(this.screenShake, Math.min(0.4, impact * 0.04));
+            this.sfx.playImpact(Math.min(1, impact / 15));
+          }
         }
+        pushVehicleOutOfWorld(this.vehicles[i], this.city.colliders);
       }
+    }
+    // Immediately sync all vehicle meshes & active player coords AFTER solid separation
+    for (const v of this.vehicles) {
+      v.mesh.position.set(v.x, this.city.sampleGroundHeight(v.x, v.z), v.z);
+      v.mesh.rotation.y = v.yaw;
+    }
+    if (this.activeVehicle) {
+      this.playerX = this.activeVehicle.x;
+      this.playerZ = this.activeVehicle.z;
     }
 
     // Mission waypoint check
@@ -1137,20 +1269,16 @@ export class ProtocoloCinzaEngine {
         continue;
       }
 
-      // Check solid Vehicle × NPC collision (knockback + ragdoll!)
+      // Check solid rotated-OBB Vehicle × NPC collision (knockback + ragdoll!)
       let knocked = false;
       for (const v of this.vehicles) {
-        const dx = npc.x - v.x;
-        const dz = npc.z - v.z;
-        const hitR = Math.max(v.width * 0.56, v.length * 0.30) + 0.42;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < hitR * hitR) {
-          const d = Math.sqrt(dSq) || 0.001;
+        const pushed = pushPointOutOfVehicleOBB(npc.x, npc.z, 0.45, v);
+        if (pushed.hit) {
           const spd = Math.hypot(v.velX, v.velZ);
-          npc.x += (dx / d) * (hitR - d + 0.2);
-          npc.z += (dz / d) * (hitR - d + 0.2);
+          npc.x = pushed.x;
+          npc.z = pushed.z;
           if (spd > 2.2) {
-            npc.char.triggerHitRagdoll(dx / d, dz / d, Math.min(12, spd * 1.1));
+            npc.char.triggerHitRagdoll(pushed.nx, pushed.nz, Math.min(12, spd * 1.1));
             npc.mood = 'FLEE';
             knocked = true;
             if (v === this.activeVehicle) {
@@ -1163,15 +1291,17 @@ export class ProtocoloCinzaEngine {
       }
       if (knocked) continue;
 
-      // Solid Character × NPC push-out
+      // Solid symmetric Character × NPC push-out (neither passes through the other!)
       if (!this.activeVehicle) {
         const dx = npc.x - this.playerX;
         const dz = npc.z - this.playerZ;
         const d = Math.hypot(dx, dz);
-        if (d < 0.9 && d > 0.01) {
-          const push = (0.9 - d) * 0.5;
+        if (d < 0.94 && d > 0.001) {
+          const push = (0.94 - d) * 0.5;
           npc.x += (dx / d) * push;
           npc.z += (dz / d) * push;
+          this.playerX -= (dx / d) * push;
+          this.playerZ -= (dz / d) * push;
         }
       }
 
@@ -1212,17 +1342,57 @@ export class ProtocoloCinzaEngine {
         const spd = 2.0;
         if (npc.axisX) {
           npc.x += npc.dir * spd * dt;
-          if (Math.abs(npc.x) > 58) npc.dir *= -1;
+          if (Math.abs(npc.x) > 94) npc.dir *= -1;
           npc.yaw = npc.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         } else {
           npc.z += npc.dir * spd * dt;
-          if (Math.abs(npc.z) > 58) npc.dir *= -1;
+          if (Math.abs(npc.z) > 94) npc.dir *= -1;
           npc.yaw = npc.dir > 0 ? 0 : Math.PI;
         }
         npc.char.updateAnimation(dt, 'WALK', spd);
       }
-      npc.char.root.position.set(npc.x, 0.16, npc.z);
+
+      // Solid NPC × Building/Pole/Tree/Container push-out!
+      const npcRad = 0.46;
+      for (const c of this.city.colliders) {
+        const cx = Math.max(c.minX, Math.min(npc.x, c.maxX));
+        const cz = Math.max(c.minZ, Math.min(npc.z, c.maxZ));
+        const dx = npc.x - cx;
+        const dz = npc.z - cz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < npcRad * npcRad) {
+          const d = Math.sqrt(dSq) || 0.001;
+          npc.x += (dx / d) * (npcRad - d);
+          npc.z += (dz / d) * (npcRad - d);
+        }
+      }
+      npc.char.root.position.set(npc.x, this.city.sampleGroundHeight(npc.x, npc.z), npc.z);
       npc.char.root.rotation.y = npc.yaw;
+    }
+
+    // Solid pairwise NPC × NPC separation (no pedestrians walking inside each other!)
+    for (let i = 0; i < this.npcs.length; i++) {
+      for (let j = i + 1; j < this.npcs.length; j++) {
+        const a = this.npcs[i];
+        const b = this.npcs[j];
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const minD = 0.92;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) * 0.5;
+          a.x += (dx / d) * push;
+          a.z += (dz / d) * push;
+          b.x -= (dx / d) * push;
+          b.z -= (dz / d) * push;
+          a.char.root.position.set(a.x, this.city.sampleGroundHeight(a.x, a.z), a.z);
+          b.char.root.position.set(b.x, this.city.sampleGroundHeight(b.x, b.z), b.z);
+        }
+      }
+    }
+    if (!this.activeVehicle) {
+      this.hero.root.position.set(this.playerX, this.city.sampleGroundHeight(this.playerX, this.playerZ), this.playerZ);
     }
 
     // Step LAN/Online peers & autonomous bots (full avatar animation sync!)
@@ -1247,6 +1417,24 @@ export class ProtocoloCinzaEngine {
         hp: this.playerHp,
       });
     }
+
+    // Update continuous real-time Web Audio engine (RPM, siren, drift, rain, water jet)
+    const banner = this.missions.getBanner();
+    if (banner && banner !== this.lastBannerText && banner.includes('CONCLUÍDA')) {
+      this.sfx.playMissionComplete();
+    }
+    this.lastBannerText = banner;
+
+    this.sfx.updateContinuous(
+      dt,
+      !this.inMenu && this.activeVehicle !== null,
+      Math.abs(this.playerSpeed) / 28,
+      this.lastIsDrifting,
+      !this.inMenu && Boolean(this.activeVehicle?.sirenOn),
+      !this.inMenu && this.rainLines.visible,
+      canSpray,
+      !this.inMenu && this.input.actionHeld && this.operatorClass === 'CORREDOR' && this.activeVehicle !== null
+    );
 
     this.particles.update(dt);
   }
@@ -1458,7 +1646,9 @@ export class ProtocoloCinzaEngine {
       playersOnline: 1 + this.network.getPeers().length,
       radioChannel: this.network.radioChannel,
       pttActive: this.pttActive,
-      gpsLabel: this.settings.gpsEnabled ? this.gpsLabel : 'GPS OFF',
+      gpsLabel: this.settings.gpsEnabled
+        ? `${this.city.districtNameAt(this.playerX, this.playerZ)} • ${this.gpsLabel}`
+        : 'GPS OFF',
       bodycamOn: this.bodycamOn,
       cameraMode: this.cameraMode,
       timeOfDay: this.timeOfDay,
@@ -1499,6 +1689,8 @@ export class ProtocoloCinzaEngine {
     this.sfx.dispose();
     this.sensors.dispose();
     this.textures.dispose();
+    if (this.currentEnvRT) this.currentEnvRT.dispose();
+    this.pmremGenerator?.dispose();
     this.renderer.dispose();
   }
 }

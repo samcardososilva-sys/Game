@@ -2,22 +2,33 @@ import * as THREE from 'three';
 
 export interface CityTextureBank {
   asphaltRoad: THREE.CanvasTexture;
+  asphaltNormal: THREE.CanvasTexture;
+  asphaltRoughness: THREE.CanvasTexture;
   intersection: THREE.CanvasTexture;
   sidewalk: THREE.CanvasTexture;
+  sidewalkNormal: THREE.CanvasTexture;
   officeFacade: THREE.CanvasTexture;
   shopFacade: THREE.CanvasTexture;
   industrialFacade: THREE.CanvasTexture;
   neonTowerFacade: THREE.CanvasTexture;
+  glassTowerFacade: THREE.CanvasTexture;
+  facadeNormal: THREE.CanvasTexture;
   containerRed: THREE.CanvasTexture;
   containerBlue: THREE.CanvasTexture;
+  containerYellow: THREE.CanvasTexture;
   policeLivery: THREE.CanvasTexture;
   fireLivery: THREE.CanvasTexture;
   busLivery: THREE.CanvasTexture;
   truckLivery: THREE.CanvasTexture;
   neonSignPorto: THREE.CanvasTexture;
   neonSign24h: THREE.CanvasTexture;
+  billboardA: THREE.CanvasTexture;
+  billboardB: THREE.CanvasTexture;
   concrete: THREE.CanvasTexture;
+  harborPier: THREE.CanvasTexture;
+  waterNormal: THREE.CanvasTexture;
   bark: THREE.CanvasTexture;
+  barkNormal: THREE.CanvasTexture;
   foliage: THREE.CanvasTexture;
   fabricFire: THREE.CanvasTexture;
   fabricPolice: THREE.CanvasTexture;
@@ -25,6 +36,9 @@ export interface CityTextureBank {
   skinTone: THREE.CanvasTexture;
   dashboard: THREE.CanvasTexture;
   licensePlate: THREE.CanvasTexture;
+  skyDay: THREE.CanvasTexture;
+  skySunset: THREE.CanvasTexture;
+  skyNight: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -34,7 +48,8 @@ function makeTex(
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
   repeatX = 1,
   repeatY = 1,
-  clamp = false
+  clamp = false,
+  isLinear = false
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -42,16 +57,81 @@ function makeTex(
   const ctx = canvas.getContext('2d')!;
   draw(ctx, w, h);
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isLinear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
   if (!clamp && (repeatX > 1 || repeatY > 1)) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
+  } else if (!clamp) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
   } else {
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
   }
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Sobel filter height-to-tangent-space normal map generator. */
+function makeNormalFromHeight(
+  w: number,
+  h: number,
+  drawHeight: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  strength: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const src = document.createElement('canvas');
+  src.width = w;
+  src.height = h;
+  const sctx = src.getContext('2d')!;
+  drawHeight(sctx, w, h);
+  const srcData = sctx.getImageData(0, 0, w, h).data;
+
+  const dst = document.createElement('canvas');
+  dst.width = w;
+  dst.height = h;
+  const dctx = dst.getContext('2d')!;
+  const out = dctx.createImageData(w, h);
+  const od = out.data;
+
+  const hAt = (x: number, y: number) => {
+    const wx = (x + w) % w;
+    const wy = (y + h) % h;
+    return srcData[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tl = hAt(x - 1, y - 1);
+      const t = hAt(x, y - 1);
+      const tr = hAt(x + 1, y - 1);
+      const l = hAt(x - 1, y);
+      const r = hAt(x + 1, y);
+      const bl = hAt(x - 1, y + 1);
+      const b = hAt(x, y + 1);
+      const br = hAt(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+      const idx = (y * w + x) * 4;
+      od[idx] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      od[idx + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      od[idx + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+      od[idx + 3] = 255;
+    }
+  }
+  dctx.putImageData(out, 0, 0);
+  const tex = new THREE.CanvasTexture(dst);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
@@ -59,7 +139,7 @@ function makeTex(
 function bakeBottomAO(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const grad = ctx.createLinearGradient(0, h * 0.62, 0, h);
   grad.addColorStop(0, 'rgba(4,8,14,0)');
-  grad.addColorStop(1, 'rgba(4,8,14,0.74)');
+  grad.addColorStop(1, 'rgba(4,8,14,0.78)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, h * 0.62, w, h * 0.38);
 }
@@ -72,6 +152,39 @@ function seededRand(seed: number) {
   };
 }
 
+function drawClouds(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  seed: number,
+  color: string,
+  count: number,
+  minY: number,
+  maxY: number
+) {
+  const rand = seededRand(seed);
+  ctx.fillStyle = color;
+  for (let i = 0; i < count; i++) {
+    const cx = rand() * w;
+    const cy = minY + rand() * (maxY - minY);
+    const rw = 40 + rand() * 140;
+    const rh = 10 + rand() * 24;
+    for (let p = 0; p < 4; p++) {
+      ctx.beginPath();
+      ctx.ellipse(
+        cx + (rand() - 0.5) * rw * 0.6,
+        cy + (rand() - 0.5) * rh * 0.6,
+        rw * (0.35 + rand() * 0.45),
+        rh * (0.5 + rand() * 0.5),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+  }
+}
+
 export function createCityTextureBank(): CityTextureBank {
   const all: THREE.CanvasTexture[] = [];
   const reg = (t: THREE.CanvasTexture) => {
@@ -79,121 +192,220 @@ export function createCityTextureBank(): CityTextureBank {
     return t;
   };
 
-  // Granular asphalt with cracks, tire skid marks, manholes & wet reflective puddles
+  // Shared puddle coordinates so albedo & roughness match 1:1
+  const puddleList: { x: number; y: number; r: number }[] = [];
+  {
+    const pr = seededRand(777);
+    for (let i = 0; i < 18; i++) {
+      puddleList.push({ x: pr() * 512, y: pr() * 512, r: 22 + pr() * 48 });
+    }
+  }
+
+  // High-res 512px granular asphalt road with tire ruts, cracks, oil sheen, manholes & puddles
   const asphaltRoad = reg(
     makeTex(
-      256,
-      256,
+      512,
+      512,
       (ctx, w, h) => {
         const rand = seededRand(42);
-        ctx.fillStyle = '#252a32';
+        ctx.fillStyle = '#242932';
         ctx.fillRect(0, 0, w, h);
-        for (let i = 0; i < 2400; i++) {
-          const g = 24 + Math.floor(rand() * 38);
+        for (let i = 0; i < 11000; i++) {
+          const g = 22 + Math.floor(rand() * 42);
           ctx.fillStyle = `rgb(${g},${g + 2},${g + 5})`;
           ctx.fillRect(rand() * w, rand() * h, 2, 2);
         }
-        // Darkened tire wear ruts
-        ctx.fillStyle = 'rgba(10,14,20,0.28)';
-        ctx.fillRect(w * 0.2, 0, 14, h);
-        ctx.fillRect(w * 0.34, 0, 14, h);
-        ctx.fillRect(w * 0.6, 0, 14, h);
-        ctx.fillRect(w * 0.74, 0, 14, h);
-        // Subtle asphalt cracks
-        ctx.strokeStyle = 'rgba(12,14,18,0.6)';
-        ctx.lineWidth = 1.4;
-        for (let c = 0; c < 6; c++) {
+        // Darkened rubber tire tracks
+        ctx.fillStyle = 'rgba(8,12,18,0.34)';
+        ctx.fillRect(w * 0.19, 0, 28, h);
+        ctx.fillRect(w * 0.34, 0, 28, h);
+        ctx.fillRect(w * 0.60, 0, 28, h);
+        ctx.fillRect(w * 0.75, 0, 28, h);
+        // Tar repair seams & branching cracks
+        ctx.strokeStyle = 'rgba(10,12,16,0.72)';
+        ctx.lineWidth = 2.2;
+        for (let c = 0; c < 12; c++) {
+          let cx = rand() * w;
+          let cy = rand() * h;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          for (let s = 0; s < 6; s++) {
+            cx += (rand() - 0.5) * 48;
+            cy += (rand() - 0.5) * 48;
+            ctx.lineTo(cx, cy);
+          }
+          ctx.stroke();
+        }
+        // Reflective wet puddle patches
+        for (const p of puddleList) {
+          const grad = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.r);
+          grad.addColorStop(0, 'rgba(72,108,148,0.32)');
+          grad.addColorStop(0.6, 'rgba(40,62,88,0.16)');
+          grad.addColorStop(1, 'rgba(30,45,68,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Detailed storm drain grates & manhole cover
+        ctx.fillStyle = '#3b434f';
+        ctx.beginPath();
+        ctx.arc(w * 0.16, h * 0.62, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#151921';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.strokeStyle = '#1f252e';
+        ctx.lineWidth = 2;
+        for (let gx = -10; gx <= 10; gx += 5) {
+          ctx.beginPath();
+          ctx.moveTo(w * 0.16 + gx, h * 0.62 - 12);
+          ctx.lineTo(w * 0.16 + gx, h * 0.62 + 12);
+          ctx.stroke();
+        }
+        // Curb gutter edges
+        ctx.fillStyle = '#525b68';
+        ctx.fillRect(0, 0, 20, h);
+        ctx.fillRect(w - 20, 0, 20, h);
+        ctx.fillStyle = '#374151';
+        ctx.fillRect(20, 0, 8, h);
+        ctx.fillRect(w - 28, 0, 8, h);
+        // Double yellow center stripe with subtle wear
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(w * 0.5 - 12, 0, 8, h);
+        ctx.fillRect(w * 0.5 + 4, 0, 8, h);
+        // Dashed white lane dividers
+        ctx.fillStyle = 'rgba(235,240,245,0.9)';
+        for (let y = 24; y < h; y += 128) {
+          ctx.fillRect(w * 0.25 - 4, y, 8, 60);
+          ctx.fillRect(w * 0.75 - 4, y, 8, 60);
+        }
+      },
+      1,
+      18
+    )
+  );
+
+  // Matching PBR Roughness map (puddles = dark/glossy ~0.1, dry grit = bright/matte ~0.88)
+  const asphaltRoughness = reg(
+    makeTex(
+      512,
+      512,
+      (ctx, w, h) => {
+        const rand = seededRand(43);
+        ctx.fillStyle = '#d4d4d4';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 4000; i++) {
+          const g = 185 + Math.floor(rand() * 55);
+          ctx.fillStyle = `rgb(${g},${g},${g})`;
+          ctx.fillRect(rand() * w, rand() * h, 4, 4);
+        }
+        // Tire wear slightly smoother
+        ctx.fillStyle = 'rgba(130,130,130,0.45)';
+        ctx.fillRect(w * 0.19, 0, 28, h);
+        ctx.fillRect(w * 0.60, 0, 28, h);
+        // Wet puddles mirror-smooth!
+        for (const p of puddleList) {
+          const grad = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, p.r);
+          grad.addColorStop(0, '#141414');
+          grad.addColorStop(0.7, '#2a2a2a');
+          grad.addColorStop(1, 'rgba(210,210,210,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      },
+      1,
+      18,
+      false,
+      true
+    )
+  );
+
+  const asphaltNormal = reg(
+    makeNormalFromHeight(
+      256,
+      256,
+      (ctx, w, h) => {
+        const rand = seededRand(44);
+        ctx.fillStyle = '#808080';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 7000; i++) {
+          const g = 90 + Math.floor(rand() * 85);
+          ctx.fillStyle = `rgb(${g},${g},${g})`;
+          ctx.fillRect(rand() * w, rand() * h, 2, 2);
+        }
+        ctx.strokeStyle = '#202020';
+        ctx.lineWidth = 2;
+        for (let c = 0; c < 8; c++) {
           let cx = rand() * w;
           let cy = rand() * h;
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           for (let s = 0; s < 5; s++) {
-            cx += (rand() - 0.5) * 26;
-            cy += (rand() - 0.5) * 26;
+            cx += (rand() - 0.5) * 32;
+            cy += (rand() - 0.5) * 32;
             ctx.lineTo(cx, cy);
           }
           ctx.stroke();
         }
-        // Wet reflective puddle patches
-        for (let i = 0; i < 14; i++) {
-          const px = rand() * w;
-          const py = rand() * h;
-          const r = 10 + rand() * 26;
-          const grad = ctx.createRadialGradient(px, py, 2, px, py, r);
-          grad.addColorStop(0, 'rgba(96,138,184,0.24)');
-          grad.addColorStop(1, 'rgba(40,60,90,0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(px, py, r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        // Storm drain manhole cover
-        ctx.fillStyle = '#3f4752';
-        ctx.beginPath();
-        ctx.arc(w * 0.14, h * 0.62, 9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#181c24';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        // Curb wear edges
-        ctx.fillStyle = '#525b68';
-        ctx.fillRect(0, 0, 10, h);
-        ctx.fillRect(w - 10, 0, 10, h);
-        // Double yellow center line
-        ctx.fillStyle = '#eab308';
-        ctx.fillRect(w * 0.5 - 6, 0, 4, h);
-        ctx.fillRect(w * 0.5 + 2, 0, 4, h);
-        // Dashed white lane lines
-        ctx.fillStyle = 'rgba(235,240,245,0.9)';
-        for (let y = 12; y < h; y += 64) {
-          ctx.fillRect(w * 0.25 - 2, y, 4, 30);
-          ctx.fillRect(w * 0.75 - 2, y, 4, 30);
-        }
       },
+      1.6,
       1,
-      12
+      18
     )
   );
 
   const intersection = reg(
-    makeTex(256, 256, (ctx, w, h) => {
+    makeTex(512, 512, (ctx, w, h) => {
       const rand = seededRand(99);
-      ctx.fillStyle = '#293039';
+      ctx.fillStyle = '#282f38';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 1100; i++) {
-        const g = 30 + Math.floor(rand() * 28);
+      for (let i = 0; i < 6000; i++) {
+        const g = 28 + Math.floor(rand() * 34);
         ctx.fillStyle = `rgb(${g},${g + 2},${g + 5})`;
         ctx.fillRect(rand() * w, rand() * h, 2, 2);
       }
       ctx.fillStyle = 'rgba(236,241,247,0.92)';
-      for (let i = 20; i < w - 20; i += 26) {
-        ctx.fillRect(i, 6, 14, 28);
-        ctx.fillRect(i, h - 34, 14, 28);
-        ctx.fillRect(6, i, 28, 14);
-        ctx.fillRect(w - 34, i, 28, 14);
+      for (let i = 42; i < w - 42; i += 52) {
+        ctx.fillRect(i, 12, 28, 56);
+        ctx.fillRect(i, h - 68, 28, 56);
+        ctx.fillRect(12, i, 56, 28);
+        ctx.fillRect(w - 68, i, 56, 28);
       }
-      // Subtle center manhole
+      // White stop bars
+      ctx.fillRect(12, 74, w * 0.44, 10);
+      ctx.fillRect(w * 0.54, h - 84, w * 0.44, 10);
+      // Center storm manhole
       ctx.fillStyle = '#334155';
       ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 11, 0, Math.PI * 2);
+      ctx.arc(w / 2, h / 2, 22, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 4;
       ctx.stroke();
     })
   );
 
   const sidewalk = reg(
     makeTex(
-      128,
-      128,
+      256,
+      256,
       (ctx, w, h) => {
         const rand = seededRand(12);
-        ctx.fillStyle = '#737c88';
+        ctx.fillStyle = '#757f8d';
         ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = '#47505c';
-        ctx.lineWidth = 3;
-        for (let i = 0; i <= w; i += 32) {
+        for (let y = 0; y < h; y += 64) {
+          for (let x = 0; x < w; x += 64) {
+            const tint = 104 + Math.floor(rand() * 22);
+            ctx.fillStyle = `rgb(${tint},${tint + 5},${tint + 12})`;
+            ctx.fillRect(x + 2, y + 2, 60, 60);
+          }
+        }
+        ctx.strokeStyle = '#3f4754';
+        ctx.lineWidth = 4;
+        for (let i = 0; i <= w; i += 64) {
           ctx.beginPath();
           ctx.moveTo(i, 0);
           ctx.lineTo(i, h);
@@ -203,9 +415,9 @@ export function createCityTextureBank(): CityTextureBank {
           ctx.lineTo(w, i);
           ctx.stroke();
         }
-        for (let i = 0; i < 320; i++) {
-          const g = 92 + Math.floor(rand() * 38);
-          ctx.fillStyle = `rgba(${g},${g + 3},${g + 7},0.42)`;
+        for (let i = 0; i < 1500; i++) {
+          const g = 88 + Math.floor(rand() * 44);
+          ctx.fillStyle = `rgba(${g},${g + 3},${g + 7},0.32)`;
           ctx.fillRect(rand() * w, rand() * h, 2, 2);
         }
       },
@@ -214,105 +426,211 @@ export function createCityTextureBank(): CityTextureBank {
     )
   );
 
+  const sidewalkNormal = reg(
+    makeNormalFromHeight(
+      256,
+      256,
+      (ctx, w, h) => {
+        ctx.fillStyle = '#a0a0a0';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#202020';
+        ctx.lineWidth = 6;
+        for (let i = 0; i <= w; i += 64) {
+          ctx.beginPath();
+          ctx.moveTo(i, 0);
+          ctx.lineTo(i, h);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(0, i);
+          ctx.lineTo(w, i);
+          ctx.stroke();
+        }
+      },
+      1.8,
+      6,
+      6
+    )
+  );
+
+  const facadeNormal = reg(
+    makeNormalFromHeight(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#c0c0c0';
+      ctx.fillRect(0, 0, w, h);
+      for (let r = 0; r < 8; r++) {
+        // Raised concrete ledge
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, r * 32 + 27, w, 4);
+        // Recessed window panes
+        for (let c = 0; c < 6; c++) {
+          ctx.fillStyle = '#404040';
+          ctx.fillRect(10 + c * 40, 6 + r * 32, 28, 18);
+        }
+      }
+    }, 2.2)
+  );
+
+  // High-res 512px Office Tower Facade with interior blind/curtain parallax feel
   const officeFacade = reg(
-    makeTex(256, 256, (ctx, w, h) => {
+    makeTex(512, 512, (ctx, w, h) => {
       const rand = seededRand(101);
       const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#36455a');
-      bg.addColorStop(1, '#1e293b');
+      bg.addColorStop(0, '#3a4b63');
+      bg.addColorStop(1, '#1c2636');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
       for (let r = 0; r < 8; r++) {
-        // Horizontal concrete balcony ledge
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(0, r * 30 + 27, w, 3);
+        ctx.fillStyle = '#4b5c73';
+        ctx.fillRect(0, r * 60 + 54, w, 6);
         for (let c = 0; c < 6; c++) {
-          const x = 12 + c * 40;
-          const y = 8 + r * 30;
+          const x = 22 + c * 80;
+          const y = 14 + r * 60;
           const v = rand();
-          ctx.fillStyle = v > 0.72 ? '#fde68a' : v > 0.45 ? '#7dd3fc' : '#16202e';
-          ctx.fillRect(x, y, 28, 18);
+          const wg = ctx.createLinearGradient(x, y, x, y + 36);
+          if (v > 0.7) {
+            wg.addColorStop(0, '#fef3c7');
+            wg.addColorStop(1, '#b45309');
+          } else if (v > 0.4) {
+            wg.addColorStop(0, '#93c5fd');
+            wg.addColorStop(1, '#1e3a5f');
+          } else {
+            wg.addColorStop(0, '#1e293b');
+            wg.addColorStop(1, '#0b1220');
+          }
+          ctx.fillStyle = wg;
+          ctx.fillRect(x, y, 56, 36);
+          // Interior blinds / mullions
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          if (rand() > 0.5) ctx.fillRect(x, y, 56, 12);
           ctx.fillStyle = '#334155';
-          ctx.fillRect(x + 13, y, 2, 18);
+          ctx.fillRect(x + 26, y, 4, 36);
+          ctx.fillRect(x, y + 18, 56, 2);
         }
       }
-      // Lobby glass door at bottom
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(92, 224, 72, 32);
+      ctx.fillRect(184, 444, 144, 68);
       ctx.fillStyle = '#7dd3fc';
-      ctx.fillRect(98, 228, 28, 26);
-      ctx.fillRect(130, 228, 28, 26);
+      ctx.fillRect(194, 452, 58, 56);
+      ctx.fillRect(260, 452, 58, 56);
+      bakeBottomAO(ctx, w, h);
+    })
+  );
+
+  // Sleek reflective glass curtain-wall skyscraper (Financial District)
+  const glassTowerFacade = reg(
+    makeTex(512, 512, (ctx, w, h) => {
+      const rand = seededRand(505);
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#0c4a6e');
+      bg.addColorStop(0.5, '#1e3a5f');
+      bg.addColorStop(1, '#0f172a');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      for (let r = 0; r < 12; r++) {
+        for (let c = 0; c < 10; c++) {
+          const x = c * 51;
+          const y = r * 42;
+          const v = rand();
+          ctx.fillStyle =
+            v > 0.82 ? 'rgba(254,240,138,0.85)' : v > 0.52 ? 'rgba(56,189,248,0.45)' : 'rgba(15,23,42,0.55)';
+          ctx.fillRect(x + 3, y + 3, 45, 36);
+          // Diagonal sky reflection sheen
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          ctx.beginPath();
+          ctx.moveTo(x + 3, y + 3);
+          ctx.lineTo(x + 28, y + 3);
+          ctx.lineTo(x + 3, y + 28);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      // Subtle cyan corporate band near top
+      ctx.fillStyle = 'rgba(56,189,248,0.75)';
+      ctx.fillRect(0, 26, w, 6);
       bakeBottomAO(ctx, w, h);
     })
   );
 
   const shopFacade = reg(
-    makeTex(256, 256, (ctx, w, h) => {
+    makeTex(512, 512, (ctx, w, h) => {
       const rand = seededRand(303);
-      ctx.fillStyle = '#524943';
+      ctx.fillStyle = '#5c4f46';
       ctx.fillRect(0, 0, w, h);
+      // Brick courses
+      for (let y = 0; y < h; y += 16) {
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        ctx.fillRect(0, y, w, 2);
+      }
       for (let r = 0; r < 5; r++) {
         for (let c = 0; c < 5; c++) {
-          ctx.fillStyle = rand() > 0.52 ? '#fed7aa' : '#1f2937';
-          ctx.fillRect(14 + c * 48, 12 + r * 34, 32, 20);
+          ctx.fillStyle = rand() > 0.48 ? '#fed7aa' : '#1f2937';
+          ctx.fillRect(28 + c * 96, 24 + r * 68, 64, 42);
           ctx.fillStyle = '#292524';
-          ctx.fillRect(12 + c * 48, 32 + r * 34, 36, 4);
+          ctx.fillRect(24 + c * 96, 66 + r * 68, 72, 8);
+          // AC unit under some windows
+          if (rand() > 0.65) {
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillRect(36 + c * 96, 70 + r * 68, 22, 14);
+          }
         }
       }
-      // Awning strip
-      ctx.fillStyle = '#b91c1c';
-      ctx.fillRect(0, 184, w, 20);
+      // Striped shop awning
+      for (let x = 0; x < w; x += 32) {
+        ctx.fillStyle = (x / 32) % 2 === 0 ? '#b91c1c' : '#fef2f2';
+        ctx.fillRect(x, 368, 32, 36);
+      }
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(16, 190, w - 32, 6);
-      // Storefront windows & door
+      ctx.fillRect(24, 380, w - 48, 12);
+      // Lit storefront displays
       ctx.fillStyle = '#bae6fd';
-      ctx.fillRect(14, 208, 76, 44);
+      ctx.fillRect(28, 414, 152, 92);
       ctx.fillStyle = '#451a03';
-      ctx.fillRect(104, 208, 48, 44);
+      ctx.fillRect(208, 414, 96, 92);
       ctx.fillStyle = '#bae6fd';
-      ctx.fillRect(166, 208, 76, 44);
+      ctx.fillRect(332, 414, 152, 92);
       bakeBottomAO(ctx, w, h);
     })
   );
 
   const industrialFacade = reg(
-    makeTex(256, 256, (ctx, w, h) => {
+    makeTex(512, 512, (ctx, w, h) => {
       ctx.fillStyle = '#38414b';
       ctx.fillRect(0, 0, w, h);
-      for (let x = 0; x < w; x += 16) {
-        ctx.fillStyle = (x / 16) % 2 === 0 ? '#47525f' : '#2d353e';
-        ctx.fillRect(x, 0, 8, h);
+      for (let x = 0; x < w; x += 24) {
+        ctx.fillStyle = (x / 24) % 2 === 0 ? '#4b5766' : '#2b333d';
+        ctx.fillRect(x, 0, 12, h);
       }
-      for (let x = -32; x < w; x += 32) {
+      // Hazard stripe band
+      for (let x = -64; x < w; x += 48) {
         ctx.fillStyle = '#eab308';
-        ctx.fillRect(x, 214, 16, 22);
+        ctx.fillRect(x, 424, 24, 42);
         ctx.fillStyle = '#18181b';
-        ctx.fillRect(x + 16, 214, 16, 22);
+        ctx.fillRect(x + 24, 424, 24, 42);
       }
       ctx.fillStyle = '#fb923c';
-      ctx.fillRect(24, 52, 64, 30);
-      ctx.fillRect(168, 52, 64, 30);
+      ctx.fillRect(48, 102, 128, 56);
+      ctx.fillRect(336, 102, 128, 56);
+      // Rolling steel bay door
       ctx.fillStyle = '#64748b';
-      ctx.fillRect(88, 142, 80, 108);
-      for (let y = 152; y < 248; y += 10) {
+      ctx.fillRect(176, 282, 160, 224);
+      for (let y = 294; y < 504; y += 16) {
         ctx.fillStyle = '#334155';
-        ctx.fillRect(90, y, 76, 2);
+        ctx.fillRect(180, y, 152, 4);
       }
       bakeBottomAO(ctx, w, h);
     })
   );
 
   const neonTowerFacade = reg(
-    makeTex(256, 256, (ctx, w, h) => {
+    makeTex(512, 512, (ctx, w, h) => {
       const rand = seededRand(909);
-      ctx.fillStyle = '#161e2e';
+      ctx.fillStyle = '#131a29';
       ctx.fillRect(0, 0, w, h);
       for (let r = 0; r < 10; r++) {
         for (let c = 0; c < 8; c++) {
           const v = rand();
           ctx.fillStyle =
-            v > 0.78 ? '#38bdf8' : v > 0.63 ? '#f472b6' : v > 0.48 ? '#fde68a' : '#111827';
-          ctx.fillRect(10 + c * 30, 8 + r * 24, 22, 13);
+            v > 0.78 ? '#38bdf8' : v > 0.63 ? '#f472b6' : v > 0.48 ? '#fde68a' : '#0f172a';
+          ctx.fillRect(20 + c * 60, 16 + r * 48, 44, 26);
         }
       }
       bakeBottomAO(ctx, w, h);
@@ -321,146 +639,228 @@ export function createCityTextureBank(): CityTextureBank {
 
   const containerTex = (hex: string, label: string) =>
     reg(
-      makeTex(256, 128, (ctx, w, h) => {
+      makeTex(512, 256, (ctx, w, h) => {
         ctx.fillStyle = hex;
         ctx.fillRect(0, 0, w, h);
-        for (let x = 0; x < w; x += 12) {
-          ctx.fillStyle = 'rgba(0,0,0,0.18)';
-          ctx.fillRect(x, 0, 5, h);
+        for (let x = 0; x < w; x += 18) {
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.fillRect(x, 0, 7, h);
+          ctx.fillStyle = 'rgba(255,255,255,0.06)';
+          ctx.fillRect(x + 7, 0, 4, h);
         }
-        ctx.fillStyle = 'rgba(255,255,255,0.88)';
-        ctx.font = 'bold 28px sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.font = 'bold 52px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(label, w / 2, h / 2 + 10);
+        ctx.fillText(label, w / 2, h / 2 + 18);
         bakeBottomAO(ctx, w, h);
       })
     );
 
   const policeLivery = reg(
-    makeTex(256, 128, (ctx, w, h) => {
+    makeTex(512, 256, (ctx, w, h) => {
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(w * 0.24, 0, w * 0.52, h);
+      ctx.fillRect(w * 0.22, 0, w * 0.56, h);
       ctx.fillStyle = '#1d4ed8';
-      ctx.fillRect(0, h * 0.72, w, 12);
+      ctx.fillRect(0, h * 0.72, w, 24);
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(0, h * 0.82, w, 4);
+      ctx.fillRect(0, h * 0.82, w, 8);
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 26px sans-serif';
+      ctx.font = 'bold 52px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('POLÍCIA', w / 2, h / 2 + 6);
+      ctx.fillText('POLÍCIA', w / 2, h / 2 + 10);
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('ROTA 190 • PORTO SUL', w / 2, h / 2 + 44);
     })
   );
 
   const fireLivery = reg(
-    makeTex(256, 128, (ctx, w, h) => {
+    makeTex(512, 256, (ctx, w, h) => {
       ctx.fillStyle = '#dc2626';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(0, h * 0.56, w, 16);
+      ctx.fillRect(0, h * 0.56, w, 32);
       ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(0, h * 0.70, w, 10);
-      ctx.font = 'bold 24px sans-serif';
+      ctx.fillRect(0, h * 0.70, w, 20);
+      ctx.font = 'bold 48px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('BOMBEIROS', w / 2, 46);
+      ctx.fillText('BOMBEIROS', w / 2, 96);
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText('RESGATE 193', w / 2, 130);
     })
   );
 
   const busLivery = reg(
-    makeTex(256, 128, (ctx, w, h) => {
+    makeTex(512, 256, (ctx, w, h) => {
       ctx.fillStyle = '#f1f5f9';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#0284c7';
-      ctx.fillRect(0, h * 0.54, w, 26);
+      ctx.fillRect(0, h * 0.54, w, 52);
       ctx.fillStyle = '#eab308';
-      ctx.fillRect(0, h * 0.75, w, 10);
+      ctx.fillRect(0, h * 0.75, w, 18);
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 22px sans-serif';
+      ctx.font = 'bold 42px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PORTO TRANS', w / 2, 42);
+      ctx.fillText('PORTO TRANS', w / 2, 86);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText('LINHA 402 • CENTRO / PORTO', w / 2, 174);
     })
   );
 
   const truckLivery = reg(
-    makeTex(256, 128, (ctx, w, h) => {
+    makeTex(512, 256, (ctx, w, h) => {
       ctx.fillStyle = '#e2e8f0';
       ctx.fillRect(0, 0, w, h);
-      for (let x = 0; x < w; x += 24) {
+      for (let x = 0; x < w; x += 36) {
         ctx.fillStyle = 'rgba(0,0,0,0.08)';
-        ctx.fillRect(x, 0, 2, h);
+        ctx.fillRect(x, 0, 3, h);
       }
       ctx.fillStyle = '#ea580c';
-      ctx.fillRect(0, h * 0.68, w, 14);
+      ctx.fillRect(0, h * 0.68, w, 28);
       ctx.fillStyle = '#1e293b';
-      ctx.font = 'bold 24px sans-serif';
+      ctx.font = 'bold 48px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('CARGA SUL', w / 2, 54);
+      ctx.fillText('CARGA SUL', w / 2, 114);
     })
   );
 
-  const makeSign = (bg: string, fg: string, text: string) =>
+  const makeSign = (bg: string, fg: string, text: string, sub?: string) =>
     reg(
-      makeTex(256, 96, (ctx, w, h) => {
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, w, h);
-        ctx.strokeStyle = fg;
-        ctx.lineWidth = 8;
-        ctx.strokeRect(4, 4, w - 8, h - 8);
-        ctx.fillStyle = fg;
-        ctx.font = 'bold 42px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, w / 2, h / 2);
-      })
+      makeTex(
+        512,
+        192,
+        (ctx, w, h) => {
+          ctx.fillStyle = bg;
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = fg;
+          ctx.lineWidth = 12;
+          ctx.strokeRect(8, 8, w - 16, h - 16);
+          ctx.fillStyle = fg;
+          ctx.font = sub ? 'bold 58px sans-serif' : 'bold 74px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, w / 2, sub ? h * 0.42 : h / 2);
+          if (sub) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = 'bold 28px monospace';
+            ctx.fillText(sub, w / 2, h * 0.72);
+          }
+        },
+        1,
+        1,
+        true
+      )
     );
 
   const concrete = reg(
-    makeTex(128, 128, (ctx, w, h) => {
+    makeTex(256, 256, (ctx, w, h) => {
       const rand = seededRand(55);
-      ctx.fillStyle = '#4b5563';
+      ctx.fillStyle = '#525c6a';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 420; i++) {
-        const g = 60 + Math.floor(rand() * 35);
+      for (let i = 0; i < 1800; i++) {
+        const g = 60 + Math.floor(rand() * 44);
         ctx.fillStyle = `rgb(${g},${g + 2},${g + 5})`;
         ctx.fillRect(rand() * w, rand() * h, 3, 3);
       }
+      ctx.strokeStyle = 'rgba(20,25,35,0.28)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(2, 2, w - 4, h - 4);
     })
   );
 
-  // Organic tree bark texture
+  const harborPier = reg(
+    makeTex(
+      256,
+      256,
+      (ctx, w, h) => {
+        const rand = seededRand(88);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(0, 0, w, h);
+        for (let y = 0; y < h; y += 32) {
+          const g = 64 + Math.floor(rand() * 24);
+          ctx.fillStyle = `rgb(${g},${g + 4},${g + 10})`;
+          ctx.fillRect(0, y + 2, w, 28);
+        }
+        // Yellow port edge markings
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(0, h - 18, w, 12);
+      },
+      8,
+      2
+    )
+  );
+
+  const waterNormal = reg(
+    makeNormalFromHeight(
+      256,
+      256,
+      (ctx, w, h) => {
+        const rand = seededRand(121);
+        ctx.fillStyle = '#808080';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 140; i++) {
+          const x = rand() * w;
+          const y = rand() * h;
+          const r = 10 + rand() * 28;
+          const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+          grad.addColorStop(0, '#c8c8c8');
+          grad.addColorStop(1, 'rgba(128,128,128,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.ellipse(x, y, r * 1.4, r * 0.45, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      },
+      1.9,
+      14,
+      6
+    )
+  );
+
   const bark = reg(
-    makeTex(128, 128, (ctx, w, h) => {
+    makeTex(256, 256, (ctx, w, h) => {
       const rand = seededRand(71);
       ctx.fillStyle = '#5c4028';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 200; i++) {
-        const x = rand() * w;
-        const y = rand() * h;
-        ctx.fillStyle = rand() > 0.5 ? '#432d1b' : '#735337';
-        ctx.fillRect(x, y, 4, 18 + rand() * 18);
+      for (let i = 0; i < 420; i++) {
+        ctx.fillStyle = rand() > 0.5 ? '#3d2817' : '#7a583a';
+        ctx.fillRect(rand() * w, rand() * h, 5, 24 + rand() * 28);
       }
     })
   );
 
-  // Alpha-cutout organic foliage cluster texture (zero flat green spheres!)
+  const barkNormal = reg(
+    makeNormalFromHeight(256, 256, (ctx, w, h) => {
+      const rand = seededRand(72);
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 360; i++) {
+        ctx.fillStyle = rand() > 0.5 ? '#d0d0d0' : '#303030';
+        ctx.fillRect(rand() * w, rand() * h, 4, 24 + rand() * 28);
+      }
+    }, 2.4)
+  );
+
   const foliage = reg(
     makeTex(
-      128,
-      128,
+      256,
+      256,
       (ctx, w, h) => {
         const rand = seededRand(131);
         ctx.clearRect(0, 0, w, h);
-        for (let i = 0; i < 85; i++) {
+        for (let i = 0; i < 140; i++) {
           const angle = rand() * Math.PI * 2;
-          const dist = rand() * 44;
+          const dist = rand() * 88;
           const lx = w / 2 + Math.cos(angle) * dist;
           const ly = h / 2 + Math.sin(angle) * dist;
-          const r = 10 + rand() * 12;
-          const shade = Math.floor(rand() * 3);
-          ctx.fillStyle = shade === 0 ? '#166534' : shade === 1 ? '#15803d' : '#22c55e';
+          const r = 16 + rand() * 24;
+          const shade = Math.floor(rand() * 4);
+          ctx.fillStyle =
+            shade === 0 ? '#14532d' : shade === 1 ? '#166534' : shade === 2 ? '#15803d' : '#22c55e';
           ctx.beginPath();
-          ctx.ellipse(lx, ly, r, r * 0.65, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.ellipse(lx, ly, r, r * 0.62, rand() * Math.PI, 0, Math.PI * 2);
           ctx.fill();
         }
       },
@@ -470,21 +870,20 @@ export function createCityTextureBank(): CityTextureBank {
     )
   );
 
-  // Character PBR fabric / leather / skin textures
   const makeFabric = (base: string, accent: string, seed: number) =>
     reg(
-      makeTex(128, 128, (ctx, w, h) => {
+      makeTex(256, 256, (ctx, w, h) => {
         const rand = seededRand(seed);
         ctx.fillStyle = base;
         ctx.fillRect(0, 0, w, h);
         for (let y = 0; y < h; y += 4) {
           for (let x = 0; x < w; x += 4) {
-            ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+            ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.09)';
             ctx.fillRect(x, y, 2, 2);
           }
         }
         ctx.fillStyle = accent;
-        ctx.fillRect(0, h - 18, w, 6);
+        ctx.fillRect(0, h - 28, w, 10);
       })
     );
 
@@ -504,7 +903,6 @@ export function createCityTextureBank(): CityTextureBank {
     })
   );
 
-  // Detailed 3D Cockpit Dashboard Texture (Speedometer, RPM Tachometer, Alert Lights, Radio/Multimedia)
   const dashboard = reg(
     makeTex(
       512,
@@ -512,7 +910,6 @@ export function createCityTextureBank(): CityTextureBank {
       (ctx, w, h) => {
         ctx.fillStyle = '#101622';
         ctx.fillRect(0, 0, w, h);
-        // Leather stitching top trim
         ctx.strokeStyle = '#334155';
         ctx.setLineDash([6, 4]);
         ctx.lineWidth = 2;
@@ -522,7 +919,6 @@ export function createCityTextureBank(): CityTextureBank {
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Left: RPM Tachometer dial
         const drawDial = (cx: number, cy: number, r: number, label: string, redZone: boolean) => {
           ctx.fillStyle = '#070b12';
           ctx.beginPath();
@@ -548,16 +944,13 @@ export function createCityTextureBank(): CityTextureBank {
         drawDial(92, 108, 46, 'RPM x1000', true);
         drawDial(206, 108, 46, 'KM/H', false);
 
-        // Warning LEDs
-        const leds = ['#ef4444', '#facc15', '#22c55e', '#38bdf8'];
-        leds.forEach((col, i) => {
+        ['#ef4444', '#facc15', '#22c55e', '#38bdf8'].forEach((col, i) => {
           ctx.fillStyle = col;
           ctx.beginPath();
           ctx.arc(128 + i * 16, 46, 4.5, 0, Math.PI * 2);
           ctx.fill();
         });
 
-        // Center Radio / Multimedia Screen
         ctx.fillStyle = '#0b1220';
         ctx.fillRect(284, 52, 168, 92);
         ctx.strokeStyle = '#0ea5e9';
@@ -599,24 +992,129 @@ export function createCityTextureBank(): CityTextureBank {
     )
   );
 
+  // Equirectangular Sky Dome textures for real PBR reflections (PMREM) & atmospheric horizon
+  const skyDay = reg(
+    makeTex(
+      1024,
+      512,
+      (ctx, w, h) => {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0.0, '#1e4ea8');
+        grad.addColorStop(0.32, '#4f9be8');
+        grad.addColorStop(0.50, '#b8dcf8');
+        grad.addColorStop(0.56, '#d9eaf7');
+        grad.addColorStop(1.0, '#364a5e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+        // Sun disc + glow
+        const sg = ctx.createRadialGradient(w * 0.72, h * 0.24, 6, w * 0.72, h * 0.24, 110);
+        sg.addColorStop(0, 'rgba(255,253,230,1)');
+        sg.addColorStop(0.25, 'rgba(255,240,185,0.6)');
+        sg.addColorStop(1, 'rgba(255,240,185,0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(0, 0, w, h);
+        drawClouds(ctx, w, h, 11, 'rgba(255,255,255,0.52)', 22, h * 0.14, h * 0.44);
+      },
+      1,
+      1,
+      true
+    )
+  );
+
+  const skySunset = reg(
+    makeTex(
+      1024,
+      512,
+      (ctx, w, h) => {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0.0, '#1f1c3d');
+        grad.addColorStop(0.26, '#6d2e46');
+        grad.addColorStop(0.42, '#d95e3a');
+        grad.addColorStop(0.51, '#fbbf24');
+        grad.addColorStop(0.58, '#4f2419');
+        grad.addColorStop(1.0, '#18141c');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+        const sg = ctx.createRadialGradient(w * 0.5, h * 0.46, 12, w * 0.5, h * 0.46, 180);
+        sg.addColorStop(0, 'rgba(255,250,205,1)');
+        sg.addColorStop(0.22, 'rgba(251,146,60,0.75)');
+        sg.addColorStop(1, 'rgba(251,146,60,0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(0, 0, w, h);
+        drawClouds(ctx, w, h, 29, 'rgba(254,194,132,0.45)', 18, h * 0.24, h * 0.48);
+      },
+      1,
+      1,
+      true
+    )
+  );
+
+  const skyNight = reg(
+    makeTex(
+      1024,
+      512,
+      (ctx, w, h) => {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0.0, '#040914');
+        grad.addColorStop(0.32, '#0c1930');
+        grad.addColorStop(0.49, '#1c2f4f');
+        grad.addColorStop(0.55, '#121b2c');
+        grad.addColorStop(1.0, '#070b12');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+        // Starfield
+        const sr = seededRand(888);
+        for (let i = 0; i < 420; i++) {
+          const sx = sr() * w;
+          const sy = sr() * h * 0.44;
+          const alpha = 0.25 + sr() * 0.75;
+          ctx.fillStyle = `rgba(226,238,255,${alpha})`;
+          ctx.fillRect(sx, sy, sr() > 0.85 ? 2 : 1, sr() > 0.85 ? 2 : 1);
+        }
+        // Full moon halo
+        const mg = ctx.createRadialGradient(w * 0.28, h * 0.2, 6, w * 0.28, h * 0.2, 95);
+        mg.addColorStop(0, 'rgba(235,245,255,1)');
+        mg.addColorStop(0.22, 'rgba(147,197,253,0.48)');
+        mg.addColorStop(1, 'rgba(147,197,253,0)');
+        ctx.fillStyle = mg;
+        ctx.fillRect(0, 0, w, h);
+        drawClouds(ctx, w, h, 37, 'rgba(30,48,78,0.42)', 16, h * 0.18, h * 0.46);
+      },
+      1,
+      1,
+      true
+    )
+  );
+
   return {
     asphaltRoad,
+    asphaltNormal,
+    asphaltRoughness,
     intersection,
     sidewalk,
+    sidewalkNormal,
     officeFacade,
     shopFacade,
     industrialFacade,
     neonTowerFacade,
-    containerRed: containerTex('#b91c1c', 'PORTO'),
-    containerBlue: containerTex('#1d4ed8', 'CARGA'),
+    glassTowerFacade,
+    facadeNormal,
+    containerRed: containerTex('#b91c1c', 'PORTO SUL'),
+    containerBlue: containerTex('#1d4ed8', 'LOGÍSTICA'),
+    containerYellow: containerTex('#ca8a04', 'CARGA BR'),
     policeLivery,
     fireLivery,
     busLivery,
     truckLivery,
-    neonSignPorto: makeSign('#071724', '#38bdf8', 'PORTO 24H'),
-    neonSign24h: makeSign('#240914', '#f472b6', 'DOCA SUL'),
+    neonSignPorto: makeSign('#071724', '#38bdf8', 'PORTO 24H', 'DOCA NORTE • 01'),
+    neonSign24h: makeSign('#240914', '#f472b6', 'DOCA SUL', 'MERCADO • BAR'),
+    billboardA: makeSign('#0b1220', '#38bdf8', 'PROTO-FM 98.7', 'SUA TRILHA NO ASFALTO'),
+    billboardB: makeSign('#1c1008', '#f59e0b', 'PORTO VELHO', 'ZONA PORTUÁRIA ATIVA'),
     concrete,
+    harborPier,
+    waterNormal,
     bark,
+    barkNormal,
     foliage,
     fabricFire,
     fabricPolice,
@@ -624,6 +1122,9 @@ export function createCityTextureBank(): CityTextureBank {
     skinTone,
     dashboard,
     licensePlate,
+    skyDay,
+    skySunset,
+    skyNight,
     dispose: () => all.forEach((t) => t.dispose()),
   };
 }
