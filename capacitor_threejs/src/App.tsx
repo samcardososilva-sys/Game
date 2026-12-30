@@ -4,6 +4,7 @@ import { MissionManager } from './game/MissionSystem';
 import { MenuSystem } from './components/MenuSystem';
 import {
   CameraMode,
+  DiscoveredLanRoom,
   GameSettings,
   HudTelemetry,
   JoinRequest,
@@ -79,7 +80,7 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry, rotateWithPla
   const h = canvas.height;
   const cx = w / 2;
   const cy = h / 2;
-  const scale = 0.72;
+  const scale = 0.50;
 
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#09111f';
@@ -93,25 +94,25 @@ function drawMinimap(canvas: HTMLCanvasElement, hud: HudTelemetry, rotateWithPla
   }
 
   ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 4;
-  for (const r of [-96, -48, 0, 48, 96]) {
+  ctx.lineWidth = 3.5;
+  for (const r of [-144, -96, -48, 0, 48, 96, 144]) {
     const rx = (r - hud.playerX) * scale;
     const rz = (r - hud.playerZ) * scale;
     ctx.beginPath();
-    ctx.moveTo(rx, -140);
-    ctx.lineTo(rx, 140);
+    ctx.moveTo(rx, -160);
+    ctx.lineTo(rx, 160);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(-140, rz);
-    ctx.lineTo(140, rz);
+    ctx.moveTo(-160, rz);
+    ctx.lineTo(160, rz);
     ctx.stroke();
   }
 
   // Harbor ocean south edge
-  const seaY = (114 - hud.playerZ) * scale;
+  const seaY = (162 - hud.playerZ) * scale;
   ctx.fillStyle = '#0c4a6e';
-  ctx.fillRect(-160, seaY, 320, 140);
+  ctx.fillRect(-190, seaY, 380, 140);
 
   for (const b of hud.blips) {
     const bx = (b.x - hud.playerX) * scale;
@@ -227,6 +228,7 @@ export const App: React.FC = () => {
     folderName: 'Nenhuma pasta selecionada',
   });
   const [onlineRooms, setOnlineRooms] = useState<OnlineRoomInfo[]>([]);
+  const [discoveredLanRooms, setDiscoveredLanRooms] = useState<DiscoveredLanRoom[]>([]);
   const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
   const [waitingApproval, setWaitingApproval] = useState(false);
   const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
@@ -273,6 +275,7 @@ export const App: React.FC = () => {
     engine.network.setCallbacks({
       onJoinRequests: (reqs) => setJoinRequests(reqs),
       onRooms: (rooms) => setOnlineRooms(rooms),
+      onLanRooms: (rooms) => setDiscoveredLanRooms(rooms),
       onApprovalState: (waiting, status, approved) => {
         setWaitingApproval(waiting);
         setApprovalStatus(status);
@@ -290,6 +293,17 @@ export const App: React.FC = () => {
       engineRef.current = null;
     };
   }, []);
+
+  // Automatically scan Wi-Fi LAN hosts while the player views the LAN tab
+  useEffect(() => {
+    const net = engineRef.current?.network;
+    if (!net) return;
+    if (hud.inMenu && menuTab === 'LAN') {
+      net.startLanDiscovery();
+    } else {
+      net.stopLanDiscovery();
+    }
+  }, [hud.inMenu, menuTab]);
 
   // Desktop keyboard controls (WASD + Shift + Space + E + C + F + Esc/P)
   useEffect(() => {
@@ -496,6 +510,9 @@ export const App: React.FC = () => {
           activeRoomCode={hud.roomLabel}
           isHost={hud.isHost}
           onlineRooms={onlineRooms}
+          discoveredLanRooms={discoveredLanRooms}
+          nativeLanAvailable={engineRef.current?.network.hasNativeLanSupport() ?? false}
+          localLanEndpoint={engineRef.current?.network.getLocalLanEndpoint() ?? null}
           joinRequests={joinRequests}
           waitingApproval={waitingApproval}
           approvalStatus={approvalStatus}
@@ -505,6 +522,10 @@ export const App: React.FC = () => {
           onConnectLan={(code, host) => {
             // Keep player in the LAN tab so they immediately see status, room code, copy invite & reconnect!
             engineRef.current?.network.connectLan(code, host);
+          }}
+          onScanLan={() => engineRef.current?.network.startLanDiscovery()}
+          onConnectLanByIp={(ip, port, code) => {
+            engineRef.current?.network.connectLanByIp(ip, port, code);
           }}
           onHostOnline={(code, name) => {
             // Keep player in the ONLINE tab so they see room code, signaling status & approval alerts!
@@ -732,6 +753,10 @@ export const App: React.FC = () => {
                     setSteerUi(0);
                     engineRef.current?.setInput({ steer: 0 });
                   }}
+                  onPointerLeave={() => {
+                    setSteerUi(0);
+                    engineRef.current?.setInput({ steer: 0 });
+                  }}
                 >
                   ◀
                 </button>
@@ -755,6 +780,10 @@ export const App: React.FC = () => {
                     engineRef.current?.setInput({ steer: 0 });
                   }}
                   onPointerCancel={() => {
+                    setSteerUi(0);
+                    engineRef.current?.setInput({ steer: 0 });
+                  }}
+                  onPointerLeave={() => {
                     setSteerUi(0);
                     engineRef.current?.setInput({ steer: 0 });
                   }}
@@ -796,6 +825,23 @@ export const App: React.FC = () => {
             <div className="status-card">
               <div className="speed-row">
                 <span className="speed-val">{hud.inVehicle ? hud.speedKmh : hud.animState}</span>
+                {hud.inVehicle && (
+                  <span className="gear-badge">
+                    {brakePressed && hud.speedKmh <= 25
+                      ? 'R'
+                      : hud.speedKmh < 3
+                      ? 'N'
+                      : hud.speedKmh < 26
+                      ? 'D1'
+                      : hud.speedKmh < 52
+                      ? 'D2'
+                      : hud.speedKmh < 82
+                      ? 'D3'
+                      : hud.speedKmh < 115
+                      ? 'D4'
+                      : 'D5'}
+                  </span>
+                )}
                 <span className="speed-unit">
                   {hud.inVehicle ? `KM/H • ${hud.activeVehicleLabel}` : `HP ${hud.hp}%`}
                 </span>
@@ -844,6 +890,7 @@ export const App: React.FC = () => {
                     onPointerDown={() => engineRef.current?.setInput({ sprintOrDrift: true })}
                     onPointerUp={() => engineRef.current?.setInput({ sprintOrDrift: false })}
                     onPointerCancel={() => engineRef.current?.setInput({ sprintOrDrift: false })}
+                    onPointerLeave={() => engineRef.current?.setInput({ sprintOrDrift: false })}
                   >
                     <span>🛞</span>
                     <span>DRIFT</span>
@@ -856,6 +903,7 @@ export const App: React.FC = () => {
                     }}
                     onPointerUp={() => engineRef.current?.setInput({ actionHeld: false })}
                     onPointerCancel={() => engineRef.current?.setInput({ actionHeld: false })}
+                    onPointerLeave={() => engineRef.current?.setInput({ actionHeld: false })}
                   >
                     <span>🔥</span>
                     <span>{actionLabel}</span>
@@ -864,6 +912,7 @@ export const App: React.FC = () => {
                 <div className="drive-pedal-row">
                   <button
                     className={`pedal-btn brake ${brakePressed ? 'pressed' : ''}`}
+                    aria-label="Freio e Ré"
                     onPointerDown={(e) => {
                       e.currentTarget.setPointerCapture(e.pointerId);
                       setBrakePressed(true);
@@ -877,12 +926,17 @@ export const App: React.FC = () => {
                       setBrakePressed(false);
                       engineRef.current?.setInput({ brake: 0 });
                     }}
+                    onPointerLeave={() => {
+                      setBrakePressed(false);
+                      engineRef.current?.setInput({ brake: 0 });
+                    }}
                   >
                     <span className="pedal-icon">▼</span>
                     <span>FREIO / RÉ</span>
                   </button>
                   <button
                     className={`pedal-btn gas ${gasPressed ? 'pressed' : ''}`}
+                    aria-label="Acelerar"
                     onPointerDown={(e) => {
                       e.currentTarget.setPointerCapture(e.pointerId);
                       setGasPressed(true);
@@ -893,6 +947,10 @@ export const App: React.FC = () => {
                       engineRef.current?.setInput({ throttle: 0 });
                     }}
                     onPointerCancel={() => {
+                      setGasPressed(false);
+                      engineRef.current?.setInput({ throttle: 0 });
+                    }}
+                    onPointerLeave={() => {
                       setGasPressed(false);
                       engineRef.current?.setInput({ throttle: 0 });
                     }}

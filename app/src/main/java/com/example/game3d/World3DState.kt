@@ -207,6 +207,9 @@ class World3DState {
     @Volatile var camPitchOffset: Float = 0.14f
     @Volatile var inputMoveX: Float = 0f
     @Volatile var inputMoveY: Float = 0f
+    @Volatile var inputThrottle: Float = 0f
+    @Volatile var inputBrake: Float = 0f
+    @Volatile var inputSteer: Float = 0f
     @Volatile var inputSprintOrNitro: Boolean = false
     @Volatile var inputBrakeDrift: Boolean = false
     @Volatile var inputActionHeld: Boolean = false
@@ -253,6 +256,9 @@ class World3DState {
         playerSpeed = 0f
         inVehicle = false
         drivenVehicleId = -1
+        inputThrottle = 0f
+        inputBrake = 0f
+        inputSteer = 0f
         camYawOffset = 0f
         camPitchOffset = 0.14f
         heroRig.apply {
@@ -566,6 +572,9 @@ class World3DState {
         }
         inVehicle = false
         drivenVehicleId = -1
+        inputThrottle = 0f
+        inputBrake = 0f
+        inputSteer = 0f
         isDriftingNow = false
         camYawOffset = 0f
         heroRig.y = sampleGroundHeight(playerX, playerZ)
@@ -788,11 +797,17 @@ class World3DState {
 
         val surf = sampleSurface(v.x, v.z)
         currentSurface = surf
+        val effectiveThrottle = when {
+            inputBrake > 0.05f -> -inputBrake
+            inputThrottle > 0.05f -> inputThrottle
+            else -> inputMoveY
+        }
+        val effectiveSteer = if (abs(inputSteer) > 0.05f) -inputSteer else -inputMoveX
         val res = VehiclePhysicsEngine.stepVehicle(
             v = v,
             dt = dt,
-            throttle = inputMoveY,
-            steerInput = -inputMoveX,
+            throttle = effectiveThrottle,
+            steerInput = effectiveSteer,
             handbrake = inputBrakeDrift,
             nitroBoost = nitroActive,
             surface = surf,

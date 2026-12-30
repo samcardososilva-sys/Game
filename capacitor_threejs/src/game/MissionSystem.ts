@@ -40,17 +40,23 @@ const RUNNER_TEMPLATES: { title: string; brief: string; goal: MissionGoalType; r
 
 const WAYPOINTS: [number, number][] = [
   [0, 32],
+  [24, 24],
   [-48, 0],
   [48, 0],
   [0, -48],
   [0, 48],
   [-48, 48],
   [48, 48],
-  [-48, -48],
-  [48, -48],
-  [-18, 62],
-  [18, 64],
-  [0, 68],
+  [-96, 0],
+  [96, 0],
+  [0, -96],
+  [0, 96],
+  [-120, -120],
+  [120, -120],
+  [72, 120],
+  [-72, 120],
+  [118, -28],
+  [-96, 96],
 ];
 
 /** Builds all 120 progressive missions grouped into 12 phases (10 missions per phase). */

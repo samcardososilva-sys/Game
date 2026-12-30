@@ -30,7 +30,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -447,14 +449,40 @@ fun Game3DScreen(
                     hud = hud,
                     modifier = Modifier.size((90f * hudPrefs.joystickScale).coerceIn(72f, 118f).dp),
                 )
-                VirtualJoystick3D(
-                    enabled = !customizeOpen,
-                    onInput = { mx, my ->
-                        world.inputMoveX = mx
-                        world.inputMoveY = my
-                    },
-                    modifier = Modifier.size((114f * hudPrefs.joystickScale).coerceIn(88f, 148f).dp),
-                )
+                if (hud.inVehicle) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GameHoldButton(
+                            label = "ESQ",
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            accent = PoliceBlue,
+                            active = false,
+                            width = 66.dp,
+                            height = 66.dp,
+                            onHeld = { held -> world.inputSteer = if (held) -1f else 0f },
+                        )
+                        GameHoldButton(
+                            label = "DIR",
+                            icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                            accent = PoliceBlue,
+                            active = false,
+                            width = 66.dp,
+                            height = 66.dp,
+                            onHeld = { held -> world.inputSteer = if (held) 1f else 0f },
+                        )
+                    }
+                } else {
+                    VirtualJoystick3D(
+                        enabled = !customizeOpen,
+                        onInput = { mx, my ->
+                            world.inputMoveX = mx
+                            world.inputMoveY = my
+                        },
+                        modifier = Modifier.size((114f * hudPrefs.joystickScale).coerceIn(88f, 148f).dp),
+                    )
+                }
             }
 
             // Contextual Action Buttons Cluster (draggable in Customize Mode!)
@@ -641,6 +669,30 @@ fun Game3DScreen(
                         height = btnH,
                         onHeld = { world.inputSprintOrNitro = it },
                     )
+                }
+
+                // Dedicated Gas & Brake Pedals when driving!
+                if (hud.inVehicle) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GameHoldButton(
+                            label = "FREIO / RÉ",
+                            icon = Icons.Rounded.ArrowDownward,
+                            accent = FireRed,
+                            active = false,
+                            width = 88.dp,
+                            height = 68.dp,
+                            onHeld = { held -> world.inputBrake = if (held) 1f else 0f },
+                        )
+                        GameHoldButton(
+                            label = "ACELERAR",
+                            icon = Icons.Rounded.ArrowUpward,
+                            accent = SyndicateEmerald,
+                            active = false,
+                            width = 96.dp,
+                            height = 68.dp,
+                            onHeld = { held -> world.inputThrottle = if (held) 1f else 0f },
+                        )
+                    }
                 }
             }
 

@@ -1,5 +1,6 @@
 import {
   CharacterAnimState,
+  DiscoveredLanRoom,
   JoinRequest,
   LanPeerState,
   NetworkStatus,
@@ -8,6 +9,22 @@ import {
   RadioChannel,
   VehicleKind,
 } from './types';
+
+interface AndroidLanBridge {
+  getLocalLanIp?: () => string;
+  lanStartHost?: (roomCode: string, hostName: string) => string;
+  lanConnectHost?: (hostIp: string, port: number, roomCode: string) => string;
+  lanSend?: (jsonPayload: string) => boolean;
+  lanStartDiscovery?: () => void;
+  lanStopDiscovery?: () => void;
+  lanStop?: () => void;
+}
+
+function getLanBridge(): AndroidLanBridge | null {
+  if (typeof window === 'undefined') return null;
+  const b = (window as unknown as { AndroidBridge?: AndroidLanBridge }).AndroidBridge;
+  return b && typeof b.lanStartHost === 'function' ? b : null;
+}
 
 interface SyncPacket {
   type:
@@ -106,12 +123,54 @@ export class NetworkManager {
   private onJoinRequestCb?: (requests: JoinRequest[]) => void;
   private onApprovalStateCb?: (waiting: boolean, status: string | null, approved: boolean) => void;
   private onRoomsCb?: (rooms: OnlineRoomInfo[]) => void;
+  private onLanRoomsCb?: (rooms: DiscoveredLanRoom[]) => void;
   private onRemoteAudioStreamCb?: (stream: MediaStream) => void;
   private onStatusCb?: (status: NetworkStatus, message: string) => void;
+  private discoveredLanRooms: DiscoveredLanRoom[] = [];
+  private localLanEndpoint: string | null = null;
+  private nativeLanActive = false;
 
   constructor() {
     this.localId = `op-${Math.random().toString(36).slice(2, 8)}`;
     this.initBots();
+    this.attachNativeLanGlobals();
+  }
+
+  private attachNativeLanGlobals() {
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as {
+      __onLanPacket?: (json: string) => void;
+      __onLanRooms?: (roomsJson: string) => void;
+      __onLanStatus?: (statusJson: string) => void;
+    };
+    w.__onLanPacket = (json: string) => {
+      try {
+        const pkt = JSON.parse(json) as SyncPacket;
+        this.handlePacket(pkt);
+      } catch {
+        // ignore malformed packet
+      }
+    };
+    w.__onLanRooms = (roomsJson: string) => {
+      try {
+        const parsed = JSON.parse(roomsJson) as DiscoveredLanRoom[];
+        this.discoveredLanRooms = Array.isArray(parsed) ? parsed : [];
+        this.onLanRoomsCb?.(this.discoveredLanRooms);
+      } catch {
+        // ignore
+      }
+    };
+    w.__onLanStatus = (statusJson: string) => {
+      try {
+        const ev = JSON.parse(statusJson) as { status: string; message: string };
+        if (ev.status === 'ERROR') this.setStatus('ERROR', ev.message);
+        else if (ev.status === 'CONNECTED' || ev.status === 'CONECTADO' || ev.status === 'HOST_ATIVO') {
+          this.setStatus('CONNECTED', ev.message);
+        }
+      } catch {
+        // ignore
+      }
+    };
   }
 
   private initBots() {
@@ -191,15 +250,75 @@ export class NetworkManager {
     onJoinRequests?: (requests: JoinRequest[]) => void;
     onApprovalState?: (waiting: boolean, status: string | null, approved: boolean) => void;
     onRooms?: (rooms: OnlineRoomInfo[]) => void;
+    onLanRooms?: (rooms: DiscoveredLanRoom[]) => void;
     onRemoteAudioStream?: (stream: MediaStream) => void;
     onStatus?: (status: NetworkStatus, message: string) => void;
   }) {
     this.onJoinRequestCb = opts.onJoinRequests;
     this.onApprovalStateCb = opts.onApprovalState;
     this.onRoomsCb = opts.onRooms;
+    this.onLanRoomsCb = opts.onLanRooms;
     this.onRemoteAudioStreamCb = opts.onRemoteAudioStream;
     this.onStatusCb = opts.onStatus;
     this.onStatusCb?.(this.status, this.statusMessage);
+    this.onLanRoomsCb?.(this.discoveredLanRooms);
+  }
+
+  hasNativeLanSupport(): boolean {
+    return getLanBridge() !== null;
+  }
+
+  getLocalLanEndpoint(): string | null {
+    return this.localLanEndpoint;
+  }
+
+  getDiscoveredLanRooms(): DiscoveredLanRoom[] {
+    return this.discoveredLanRooms;
+  }
+
+  startLanDiscovery() {
+    const bridge = getLanBridge();
+    bridge?.lanStartDiscovery?.();
+  }
+
+  stopLanDiscovery() {
+    const bridge = getLanBridge();
+    bridge?.lanStopDiscovery?.();
+  }
+
+  connectLanByIp(hostIp: string, port: number, roomCode: string): { ok: boolean; message: string } {
+    const bridge = getLanBridge();
+    if (!bridge?.lanConnectHost) {
+      return { ok: false, message: 'Descoberta LAN nativa disponível apenas no APK Android.' };
+    }
+    const cleanCode = (roomCode || 'PV-7777').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24) || 'PV-7777';
+    const cleanIp = (hostIp || '').trim();
+    if (!cleanIp) {
+      return { ok: false, message: 'Informe o IP do celular Host (ex.: 192.168.1.15).' };
+    }
+    this.disconnect(true);
+    this.mode = 'LAN';
+    this.isHost = false;
+    this.roomCode = cleanCode;
+    this.nativeLanActive = true;
+    this.localLanEndpoint = `${cleanIp}:${port || 8765}`;
+    this.setStatus('CONNECTING', `Conectando ao Host LAN ${cleanCode} (${this.localLanEndpoint})...`);
+    try {
+      const res = JSON.parse(bridge.lanConnectHost(cleanIp, port || 8765, cleanCode)) as { ok: boolean; message?: string };
+      if (!res.ok) {
+        this.nativeLanActive = false;
+        this.setStatus('ERROR', res.message || 'Falha ao conectar no Host LAN.');
+        return { ok: false, message: res.message || 'Falha ao conectar.' };
+      }
+      window.setTimeout(() => {
+        this.sendRaw({ type: 'PING', senderId: this.localId, ts: Date.now(), room: cleanCode });
+      }, 350);
+      return { ok: true, message: `Conectando em ${this.localLanEndpoint}...` };
+    } catch {
+      this.nativeLanActive = false;
+      this.setStatus('ERROR', 'Erro ao chamar ponte LAN nativa.');
+      return { ok: false, message: 'Erro ao chamar ponte LAN nativa.' };
+    }
   }
 
   setWsServerUrl(url: string) {
@@ -357,6 +476,34 @@ export class NetworkManager {
     this.setStatus('CONNECTING', `Abrindo canal LAN ${finalCode}...`);
 
     try {
+      const bridge = getLanBridge();
+      if (asHost && bridge?.lanStartHost) {
+        const res = JSON.parse(bridge.lanStartHost(finalCode, `HOST-${this.localId.slice(-2).toUpperCase()}`)) as {
+          ok: boolean;
+          ip: string;
+          port: number;
+          roomCode: string;
+        };
+        if (res.ok) {
+          this.nativeLanActive = true;
+          this.localLanEndpoint = `${res.ip}:${res.port}`;
+          const msg = `HOST LAN ${finalCode} ONLINE em ${this.localLanEndpoint}! Outros celulares no mesmo Wi-Fi encontram sua sala automaticamente.`;
+          this.setStatus('CONNECTED', msg);
+          this.isConnecting = false;
+          return { ok: true, roomCode: finalCode, message: msg };
+        }
+      }
+
+      if (!asHost && bridge?.lanStartDiscovery) {
+        bridge.lanStartDiscovery();
+        const match = this.discoveredLanRooms.find((r) => r.roomCode === finalCode);
+        if (match) {
+          this.isConnecting = false;
+          const r = this.connectLanByIp(match.hostIp, match.port, match.roomCode);
+          return { ok: r.ok, roomCode: finalCode, message: r.message };
+        }
+      }
+
       const bcOk = this.setupBroadcastChannel(finalCode);
       const rtcOk = this.setupPeerConnection(asHost);
 
@@ -368,7 +515,9 @@ export class NetworkManager {
       if (bcOk || rtcOk) {
         const role = asHost ? 'HOST criado' : 'Buscando Host';
         const transport = bcOk && rtcOk ? 'WebRTC + Canal Local' : bcOk ? 'Canal Local' : 'WebRTC P2P';
-        const msg = `${role} LAN ${finalCode} (${transport}). Mesma janela conecta automático; para 2 celulares diferentes use "GERAR CÓDIGO P2P".`;
+        const msg = bridge
+          ? `${role} LAN ${finalCode}. Aguardando beacon Wi-Fi de outro celular (ou informe o IP manualmente abaixo).`
+          : `${role} LAN ${finalCode} (${transport}). Mesma janela conecta automático; para 2 celulares diferentes use o APK Android (descoberta Wi-Fi automática) ou "GERAR CÓDIGO P2P".`;
         this.setStatus(asHost ? 'CONNECTED' : 'CONNECTING', msg);
         // Ping peers immediately so joiner discovers host quickly
         this.sendRaw({ type: 'PING', senderId: this.localId, ts: Date.now(), room: finalCode });
@@ -837,6 +986,16 @@ export class NetworkManager {
 
   private sendRaw(packet: SyncPacket) {
     const raw = JSON.stringify(packet);
+    if (this.nativeLanActive) {
+      const bridge = getLanBridge();
+      if (bridge?.lanSend) {
+        try {
+          bridge.lanSend(raw);
+        } catch {
+          // noop
+        }
+      }
+    }
     if (this.dc && this.dc.readyState === 'open') {
       try {
         this.dc.send(raw);
@@ -1003,6 +1162,9 @@ export class NetworkManager {
     this.remotePeers.clear();
     this.pendingJoinRequests = [];
     this.waitingForApproval = false;
+    this.nativeLanActive = false;
+    this.localLanEndpoint = null;
+    getLanBridge()?.lanStop?.();
     this.mode = 'OFFLINE';
     if (!silent) {
       this.setStatus('IDLE', 'Desconectado — modo offline com IA ativa.');

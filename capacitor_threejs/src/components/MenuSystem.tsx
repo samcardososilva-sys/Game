@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  DiscoveredLanRoom,
   GameSettings,
   GraphicsQuality,
   JoinRequest,
@@ -31,6 +32,9 @@ interface MenuSystemProps {
   activeRoomCode: string;
   isHost: boolean;
   onlineRooms: OnlineRoomInfo[];
+  discoveredLanRooms: DiscoveredLanRoom[];
+  nativeLanAvailable: boolean;
+  localLanEndpoint: string | null;
   joinRequests: JoinRequest[];
   waitingApproval: boolean;
   approvalStatus: string | null;
@@ -38,6 +42,8 @@ interface MenuSystemProps {
   onStartMission: (missionId: number) => void;
   onStartFree: () => void;
   onConnectLan: (roomCode: string, asHost: boolean) => void;
+  onScanLan: () => void;
+  onConnectLanByIp: (hostIp: string, port: number, roomCode: string) => void;
   onHostOnline: (roomCode: string, roomName: string) => void;
   onRequestJoinOnline: (roomCode: string, playerName: string) => void;
   onCopyInvite: () => Promise<boolean>;
@@ -89,6 +95,9 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   activeRoomCode,
   isHost,
   onlineRooms,
+  discoveredLanRooms,
+  nativeLanAvailable,
+  localLanEndpoint,
   joinRequests,
   waitingApproval,
   approvalStatus,
@@ -96,6 +105,8 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
   onStartMission,
   onStartFree,
   onConnectLan,
+  onScanLan,
+  onConnectLanByIp,
   onHostOnline,
   onRequestJoinOnline,
   onCopyInvite,
@@ -120,6 +131,7 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
 }) => {
   const [selectedPhase, setSelectedPhase] = useState(1);
   const [lanRoom, setLanRoom] = useState(initialRoomCode || 'PV-7777');
+  const [manualHostIp, setManualHostIp] = useState('');
   const [onlineCode, setOnlineCode] = useState(initialRoomCode || 'ON-2026');
   const [onlineName, setOnlineName] = useState('Porto Velho Tático');
   const [playerName, setPlayerName] = useState('OPERADOR');
@@ -428,7 +440,11 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
         {/* WI-FI LAN */}
         {activeTab === 'LAN' && (
           <div className="menu-body">
-            <div className="section-label">CONEXÃO DIRETA WI-FI LOCAL (WEBRTC P2P + CANAL LOCAL)</div>
+            <div className="section-label">
+              {nativeLanAvailable
+                ? 'REDE LOCAL ANDROID ATIVA (DESCOBERTA AUTOMÁTICA WI-FI / HOTSPOT)'
+                : 'MODO NAVEGADOR — NO APK ANDROID A DESCOBERTA WI-FI É AUTOMÁTICA'}
+            </div>
             <input
               className="lan-input"
               value={lanRoom}
@@ -448,13 +464,75 @@ export const MenuSystem: React.FC<MenuSystemProps> = ({
               <button
                 className="menu-action-btn"
                 style={{ flex: 1 }}
-                disabled={isBusyConnecting}
-                onClick={() => onConnectLan(lanRoom, false)}
+                onClick={onScanLan}
               >
-                ENTRAR NA SALA LAN
+                📡 BUSCAR HOSTS
               </button>
             </div>
+            {localLanEndpoint && (
+              <div className="info-note" style={{ borderColor: '#22c55e', color: '#bbf7d0' }}>
+                📡 Seu Host LAN está transmitindo em: <strong>{localLanEndpoint}</strong>
+              </div>
+            )}
             {renderRoomStatusCard()}
+
+            <div className="section-label" style={{ marginTop: 4 }}>
+              HOSTS ENCONTRADOS NO WI-FI ({discoveredLanRooms.length})
+            </div>
+            {discoveredLanRooms.length === 0 ? (
+              <div className="info-note">
+                {nativeLanAvailable
+                  ? 'Procurando celulares na mesma rede Wi-Fi ou roteador do celular... Peça ao Host para tocar em "CRIAR SALA LAN".'
+                  : 'No navegador não há varredura Wi-Fi automática. No APK Android, os hosts aparecem aqui sozinhos!'}
+              </div>
+            ) : (
+              <div className="mission-list" style={{ maxHeight: 96 }}>
+                {discoveredLanRooms.map((r) => (
+                  <div key={`${r.hostIp}:${r.port}`} className="mission-card">
+                    <div style={{ flex: 1 }}>
+                      <div className="mission-title">
+                        📶 SALA {r.roomCode} • {r.hostName}
+                      </div>
+                      <div className="mission-sub">
+                        {r.hostIp}:{r.port} • {r.players} jogador(es)
+                      </div>
+                    </div>
+                    <button
+                      className="pill-btn active-runner"
+                      style={{ flex: 'none', minWidth: 82 }}
+                      onClick={() => onConnectLanByIp(r.hostIp, r.port, r.roomCode)}
+                    >
+                      ENTRAR
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {nativeLanAvailable && (
+              <div className="pill-row" style={{ marginTop: 4 }}>
+                <input
+                  className="lan-input"
+                  style={{ flex: 1 }}
+                  value={manualHostIp}
+                  onChange={(e) => setManualHostIp(e.target.value)}
+                  placeholder="Conectar por IP (ex.: 192.168.1.15)"
+                />
+                <button
+                  className="pill-btn active-police"
+                  style={{ flex: 'none', minWidth: 96 }}
+                  disabled={!manualHostIp.trim()}
+                  onClick={() => {
+                    const [ip, portStr] = manualHostIp.trim().split(':');
+                    const port = parseInt(portStr || '8765', 10) || 8765;
+                    onConnectLanByIp(ip, port, lanRoom);
+                  }}
+                >
+                  CONECTAR IP
+                </button>
+              </div>
+            )}
+
             {renderP2PBox(lanRoom, 'LAN')}
           </div>
         )}

@@ -155,9 +155,44 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    val webViewRef = remember { arrayOfNulls<WebView>(1) }
+    val lanBridge = remember(context) {
+        LanMultiplayerBridge(
+            context = context,
+            onPacketReceived = { json ->
+                scope.launch(Dispatchers.Main) {
+                    val quoted = org.json.JSONObject.quote(json)
+                    webViewRef[0]?.evaluateJavascript(
+                        "window.__onLanPacket && window.__onLanPacket($quoted);",
+                        null
+                    )
+                }
+            },
+            onRoomsUpdated = { roomsJson ->
+                scope.launch(Dispatchers.Main) {
+                    val quoted = org.json.JSONObject.quote(roomsJson)
+                    webViewRef[0]?.evaluateJavascript(
+                        "window.__onLanRooms && window.__onLanRooms($quoted);",
+                        null
+                    )
+                }
+            },
+            onStatusEvent = { statusJson ->
+                scope.launch(Dispatchers.Main) {
+                    val quoted = org.json.JSONObject.quote(statusJson)
+                    webViewRef[0]?.evaluateJavascript(
+                        "window.__onLanStatus && window.__onLanStatus($quoted);",
+                        null
+                    )
+                }
+            },
+        )
+    }
+
     val webView = remember(context) {
         WebView.setWebContentsDebuggingEnabled(true)
         WebView(context).apply {
+            webViewRef[0] = this
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -201,6 +236,36 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
                             Log.w(TAG, "Clipboard copy failed", e)
                             false
                         }
+                    }
+
+                    @JavascriptInterface
+                    fun getLocalLanIp(): String = lanBridge.getLocalIpv4Address()
+
+                    @JavascriptInterface
+                    fun lanStartHost(roomCode: String, hostName: String): String =
+                        lanBridge.startHost(roomCode, hostName)
+
+                    @JavascriptInterface
+                    fun lanConnectHost(hostIp: String, port: Int, roomCode: String): String =
+                        lanBridge.connectToHost(hostIp, port, roomCode)
+
+                    @JavascriptInterface
+                    fun lanSend(jsonPayload: String): Boolean =
+                        lanBridge.sendPacket(jsonPayload)
+
+                    @JavascriptInterface
+                    fun lanStartDiscovery() {
+                        lanBridge.startDiscovery()
+                    }
+
+                    @JavascriptInterface
+                    fun lanStopDiscovery() {
+                        lanBridge.stopDiscovery()
+                    }
+
+                    @JavascriptInterface
+                    fun lanStop() {
+                        lanBridge.stopConnection()
                     }
                 },
                 "AndroidBridge"
@@ -348,6 +413,7 @@ fun ThreeJsGameScreen(modifier: Modifier = Modifier) {
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            lanBridge.dispose()
             webView.stopLoading()
             webView.destroy()
         }

@@ -197,21 +197,21 @@ export function createCityTextureBank(): CityTextureBank {
   {
     const pr = seededRand(777);
     for (let i = 0; i < 18; i++) {
-      puddleList.push({ x: pr() * 512, y: pr() * 512, r: 22 + pr() * 48 });
+      puddleList.push({ x: pr() * 1024, y: pr() * 1024, r: 44 + pr() * 92 });
     }
   }
 
-  // High-res 512px granular asphalt road with tire ruts, cracks, oil sheen, manholes & puddles
+  // Ultra-crisp 1024px granular asphalt road with tire ruts, cracks, manholes & puddles
   const asphaltRoad = reg(
     makeTex(
-      512,
-      512,
+      1024,
+      1024,
       (ctx, w, h) => {
         const rand = seededRand(42);
         // Realistic neutral warm-dark asphalt charcoal (no blue-slate tint)
         ctx.fillStyle = '#2f3134';
         ctx.fillRect(0, 0, w, h);
-        for (let i = 0; i < 12000; i++) {
+        for (let i = 0; i < 24000; i++) {
           const g = 34 + Math.floor(rand() * 38);
           const warm = rand() > 0.65 ? 2 : 0;
           ctx.fillStyle = `rgb(${g + warm},${g + warm},${g})`;
@@ -267,32 +267,32 @@ export function createCityTextureBank(): CityTextureBank {
         }
         // Light concrete curb gutter edges for crisp contrast against dark asphalt
         ctx.fillStyle = '#9aa1a9';
-        ctx.fillRect(0, 0, 18, h);
-        ctx.fillRect(w - 18, 0, 18, h);
+        ctx.fillRect(0, 0, 36, h);
+        ctx.fillRect(w - 36, 0, 36, h);
         ctx.fillStyle = '#43464b';
-        ctx.fillRect(18, 0, 8, h);
-        ctx.fillRect(w - 26, 0, 8, h);
+        ctx.fillRect(36, 0, 14, h);
+        ctx.fillRect(w - 50, 0, 14, h);
         // Double yellow center stripe
         ctx.fillStyle = '#eab308';
-        ctx.fillRect(w * 0.5 - 12, 0, 8, h);
-        ctx.fillRect(w * 0.5 + 4, 0, 8, h);
+        ctx.fillRect(w * 0.5 - 22, 0, 14, h);
+        ctx.fillRect(w * 0.5 + 8, 0, 14, h);
         // Crisp dashed white lane dividers
         ctx.fillStyle = 'rgba(240,242,245,0.92)';
-        for (let y = 24; y < h; y += 128) {
-          ctx.fillRect(w * 0.25 - 4, y, 8, 60);
-          ctx.fillRect(w * 0.75 - 4, y, 8, 60);
+        for (let y = 44; y < h; y += 220) {
+          ctx.fillRect(w * 0.25 - 8, y, 16, 110);
+          ctx.fillRect(w * 0.75 - 8, y, 16, 110);
         }
       },
       1,
-      18
+      26
     )
   );
 
   // Matching PBR Roughness map (puddles = dark/glossy ~0.1, dry grit = bright/matte ~0.88)
   const asphaltRoughness = reg(
     makeTex(
-      512,
-      512,
+      1024,
+      1024,
       (ctx, w, h) => {
         const rand = seededRand(43);
         ctx.fillStyle = '#d4d4d4';
@@ -319,7 +319,7 @@ export function createCityTextureBank(): CityTextureBank {
         }
       },
       1,
-      18,
+      26,
       false,
       true
     )
@@ -327,8 +327,8 @@ export function createCityTextureBank(): CityTextureBank {
 
   const asphaltNormal = reg(
     makeNormalFromHeight(
-      256,
-      256,
+      512,
+      512,
       (ctx, w, h) => {
         const rand = seededRand(44);
         ctx.fillStyle = '#808080';
@@ -355,7 +355,7 @@ export function createCityTextureBank(): CityTextureBank {
       },
       1.6,
       1,
-      18
+      26
     )
   );
 
@@ -1057,11 +1057,11 @@ export function createCityTextureBank(): CityTextureBank {
     )
   );
 
-  // Equirectangular Sky Dome textures for real PBR reflections (PMREM) & atmospheric horizon
+  // High-res Equirectangular Sky Dome textures for real PBR reflections (PMREM) & atmospheric horizon
   const skyDay = reg(
     makeTex(
+      2048,
       1024,
-      512,
       (ctx, w, h) => {
         const grad = ctx.createLinearGradient(0, 0, 0, h);
         grad.addColorStop(0.0, '#1e4ea8');
@@ -1072,13 +1072,13 @@ export function createCityTextureBank(): CityTextureBank {
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
         // Sun disc + glow
-        const sg = ctx.createRadialGradient(w * 0.72, h * 0.24, 6, w * 0.72, h * 0.24, 110);
+        const sg = ctx.createRadialGradient(w * 0.72, h * 0.24, 12, w * 0.72, h * 0.24, 220);
         sg.addColorStop(0, 'rgba(255,253,230,1)');
         sg.addColorStop(0.25, 'rgba(255,240,185,0.6)');
         sg.addColorStop(1, 'rgba(255,240,185,0)');
         ctx.fillStyle = sg;
         ctx.fillRect(0, 0, w, h);
-        drawClouds(ctx, w, h, 11, 'rgba(255,255,255,0.52)', 22, h * 0.14, h * 0.44);
+        drawClouds(ctx, w, h, 11, 'rgba(255,255,255,0.52)', 28, h * 0.14, h * 0.44);
       },
       1,
       1,
@@ -1088,8 +1088,8 @@ export function createCityTextureBank(): CityTextureBank {
 
   const skySunset = reg(
     makeTex(
+      2048,
       1024,
-      512,
       (ctx, w, h) => {
         const grad = ctx.createLinearGradient(0, 0, 0, h);
         grad.addColorStop(0.0, '#1f1c3d');
@@ -1100,13 +1100,13 @@ export function createCityTextureBank(): CityTextureBank {
         grad.addColorStop(1.0, '#18141c');
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
-        const sg = ctx.createRadialGradient(w * 0.5, h * 0.46, 12, w * 0.5, h * 0.46, 180);
+        const sg = ctx.createRadialGradient(w * 0.5, h * 0.46, 24, w * 0.5, h * 0.46, 360);
         sg.addColorStop(0, 'rgba(255,250,205,1)');
         sg.addColorStop(0.22, 'rgba(251,146,60,0.75)');
         sg.addColorStop(1, 'rgba(251,146,60,0)');
         ctx.fillStyle = sg;
         ctx.fillRect(0, 0, w, h);
-        drawClouds(ctx, w, h, 29, 'rgba(254,194,132,0.45)', 18, h * 0.24, h * 0.48);
+        drawClouds(ctx, w, h, 29, 'rgba(254,194,132,0.45)', 24, h * 0.24, h * 0.48);
       },
       1,
       1,
@@ -1116,8 +1116,8 @@ export function createCityTextureBank(): CityTextureBank {
 
   const skyNight = reg(
     makeTex(
+      2048,
       1024,
-      512,
       (ctx, w, h) => {
         const grad = ctx.createLinearGradient(0, 0, 0, h);
         grad.addColorStop(0.0, '#040914');

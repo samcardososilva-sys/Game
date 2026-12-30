@@ -185,7 +185,7 @@ export class ProtocoloCinzaEngine {
       62,
       Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
       0.15,
-      360
+      520
     );
     try {
       this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -201,8 +201,8 @@ export class ProtocoloCinzaEngine {
     this.dirLight.position.set(38, 62, 24);
     this.dirLight.shadow.mapSize.set(1024, 1024);
     this.dirLight.shadow.camera.near = 10;
-    this.dirLight.shadow.camera.far = 260;
-    const sc = 112;
+    this.dirLight.shadow.camera.far = 320;
+    const sc = 156;
     this.dirLight.shadow.camera.left = -sc;
     this.dirLight.shadow.camera.right = sc;
     this.dirLight.shadow.camera.top = sc;
@@ -330,7 +330,7 @@ export class ProtocoloCinzaEngine {
       });
     }
 
-    // Expanded autonomous stealable traffic fleet across all 5 avenues!
+    // Expanded autonomous stealable traffic fleet across all 7 avenues (33 total vehicles)!
     const civilDefs: { kind: VehicleKind; color: number; label: string }[] = [
       { kind: 'CIVIL_SEDAN', color: 0xe2e8f0, label: 'SEDÃ CIVIL' },
       { kind: 'CITY_BUS', color: 0x0284c7, label: 'ÔNIBUS URBANO' },
@@ -348,6 +348,18 @@ export class ProtocoloCinzaEngine {
       { kind: 'CIVIL_SEDAN', color: 0x64748b, label: 'SEDÃ CIVIL' },
       { kind: 'CIVIL_SEDAN', color: 0xec4899, label: 'SEDÃ CIVIL' },
       { kind: 'CITY_BUS', color: 0x22c55e, label: 'ÔNIBUS EXPRESSO' },
+      { kind: 'RUNNER_COUPE', color: 0xe11d48, label: 'CUPÊ GT' },
+      { kind: 'CIVIL_SEDAN', color: 0x06b6d4, label: 'SEDÃ EXECUTIVO' },
+      { kind: 'CARGO_TRUCK', color: 0xd97706, label: 'CARRETA INDUSTRIAL' },
+      { kind: 'POLICE_SUV', color: 0x1e293b, label: 'VIATURA TÁTICA' },
+      { kind: 'CITY_BUS', color: 0xf59e0b, label: 'ÔNIBUS INTERMUNICIPAL' },
+      { kind: 'CIVIL_SEDAN', color: 0x84cc16, label: 'SEDÃ CIVIL' },
+      { kind: 'FIRE_TRUCK', color: 0xb91c1c, label: 'BOMBEIRO APOIO' },
+      { kind: 'RUNNER_COUPE', color: 0x38bdf8, label: 'CUPÊ TURBO' },
+      { kind: 'CIVIL_SEDAN', color: 0xf43f5e, label: 'SEDÃ CIVIL' },
+      { kind: 'CARGO_TRUCK', color: 0x475569, label: 'CAMINHÃO PORTO' },
+      { kind: 'CITY_BUS', color: 0x6366f1, label: 'ÔNIBUS METRÔ' },
+      { kind: 'CIVIL_SEDAN', color: 0x14b8a6, label: 'SEDÃ CIVIL' },
     ];
     for (let i = 0; i < civilDefs.length; i++) {
       const def = civilDefs[i];
@@ -355,7 +367,7 @@ export class ProtocoloCinzaEngine {
       const road = ROAD_COORDS[i % ROAD_COORDS.length];
       const laneDir = i % 4 < 2 ? 1 : -1;
       const offset = laneDir * 3.4;
-      const startPos = -110 + ((i * 23) % 210);
+      const startPos = -140 + ((i * 29) % 280);
       const x = laneAxisX ? startPos : road + offset;
       const z = laneAxisX ? road - offset : startPos;
       const yaw = laneAxisX ? (laneDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) : laneDir > 0 ? 0 : Math.PI;
@@ -430,12 +442,13 @@ export class ProtocoloCinzaEngine {
     const pants = [0x1e293b, 0x27272a, 0x1e3a5f, 0x3f3f46];
     const skins = [0xffffff, 0xe8be9e, 0xc6865d, 0x9f6443];
 
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 40; i++) {
       const char = createArticulatedCharacter();
       char.setNpcOutfit(jackets[i % jackets.length], pants[i % pants.length], skins[i % skins.length]);
       const axisX = i % 2 === 0;
-      const side = (i % 4 < 2 ? 9.4 : -9.4) + (i >= 12 ? (i % 2 === 0 ? 48 : -48) : 0);
-      const along = -94 + ((i * 13) % 188);
+      const road = ROAD_COORDS[i % ROAD_COORDS.length];
+      const side = road + (i % 4 < 2 ? 9.4 : -9.4);
+      const along = -138 + ((i * 19) % 276);
       const x = axisX ? along : side;
       const z = axisX ? side : along;
       char.root.position.set(x, 0.16, z);
@@ -498,9 +511,9 @@ export class ProtocoloCinzaEngine {
     const count = 900;
     const positions = new Float32Array(count * 2 * 3);
     for (let i = 0; i < count; i++) {
-      const x = (Math.random() - 0.5) * 76;
+      const x = (Math.random() - 0.5) * 96;
       const y = Math.random() * 28;
-      const z = (Math.random() - 0.5) * 76;
+      const z = (Math.random() - 0.5) * 96;
       const b = i * 6;
       positions[b] = x;
       positions[b + 1] = y;
@@ -551,21 +564,21 @@ export class ProtocoloCinzaEngine {
       this.renderer.setPixelRatio(Math.min(dpr, 1.0));
       this.renderer.shadowMap.enabled = false;
       this.dirLight.castShadow = false;
-      this.camera.far = 210;
+      this.camera.far = 280;
     } else if (q === 'MEDIO') {
       this.renderer.setPixelRatio(Math.min(dpr, 1.35));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.BasicShadowMap;
       this.dirLight.shadow.mapSize.set(1024, 1024);
       this.dirLight.castShadow = true;
-      this.camera.far = 290;
+      this.camera.far = 420;
     } else {
       this.renderer.setPixelRatio(Math.min(dpr, 1.75));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       this.dirLight.shadow.mapSize.set(2048, 2048);
       this.dirLight.castShadow = true;
-      this.camera.far = 360;
+      this.camera.far = 520;
     }
     this.camera.updateProjectionMatrix();
   }
@@ -998,11 +1011,11 @@ export class ProtocoloCinzaEngine {
     }
 
     // Rotate overhead patrol helicopter
-    const heliAngle = this.elapsed * 0.18;
+    const heliAngle = this.elapsed * 0.16;
     this.helicopter.position.set(
-      Math.cos(heliAngle) * 58,
-      30 + Math.sin(this.elapsed) * 1.4,
-      Math.sin(heliAngle) * 58
+      Math.cos(heliAngle) * 78,
+      32 + Math.sin(this.elapsed) * 1.6,
+      Math.sin(heliAngle) * 78
     );
     this.helicopter.rotation.y = -heliAngle;
     this.heliRotor.rotation.y += dt * 26;
@@ -1017,9 +1030,9 @@ export class ProtocoloCinzaEngine {
         arr[i + 1] -= 36 * dt;
         arr[i + 4] -= 36 * dt;
         if (arr[i + 1] < 0) {
-          const rx = cx + (Math.random() - 0.5) * 76;
+          const rx = cx + (Math.random() - 0.5) * 96;
           const ry = 22 + Math.random() * 10;
-          const rz = cz + (Math.random() - 0.5) * 76;
+          const rz = cz + (Math.random() - 0.5) * 96;
           arr[i] = rx;
           arr[i + 1] = ry;
           arr[i + 2] = rz;
@@ -1256,13 +1269,13 @@ export class ProtocoloCinzaEngine {
           v.x += v.laneDir * spd * dt;
           v.velX = v.laneDir * spd;
           v.velZ = 0;
-          if (Math.abs(v.x) > 106) v.laneDir *= -1;
+          if (Math.abs(v.x) > 154) v.laneDir *= -1;
           v.yaw = v.laneDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         } else {
           v.z += v.laneDir * spd * dt;
           v.velX = 0;
           v.velZ = v.laneDir * spd;
-          if (Math.abs(v.z) > 106) v.laneDir *= -1;
+          if (Math.abs(v.z) > 154) v.laneDir *= -1;
           v.yaw = v.laneDir > 0 ? 0 : Math.PI;
         }
         v.speed = spd;
@@ -1451,11 +1464,11 @@ export class ProtocoloCinzaEngine {
         const spd = 2.0;
         if (npc.axisX) {
           npc.x += npc.dir * spd * dt;
-          if (Math.abs(npc.x) > 94) npc.dir *= -1;
+          if (Math.abs(npc.x) > 142) npc.dir *= -1;
           npc.yaw = npc.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         } else {
           npc.z += npc.dir * spd * dt;
-          if (Math.abs(npc.z) > 94) npc.dir *= -1;
+          if (Math.abs(npc.z) > 142) npc.dir *= -1;
           npc.yaw = npc.dir > 0 ? 0 : Math.PI;
         }
         npc.char.updateAnimation(dt, 'WALK', spd);

@@ -113,6 +113,14 @@ export interface OnlineRoomInfo {
   pingMs: number;
 }
 
+export interface DiscoveredLanRoom {
+  roomCode: string;
+  hostName: string;
+  hostIp: string;
+  port: number;
+  players: number;
+}
+
 export interface JoinRequest {
   requestId: string;
   playerId: string;
